@@ -652,6 +652,12 @@ public final class MarkdownTextView: NSTextView {
         super.copy(sender)
     }
 
+    /// Format ▸ Mark Up Picture (⇧⌘A): the system's Markup editor over the picture the caret
+    /// rests on; a beep when it rests on none.
+    @objc func markUpPicture(_ sender: Any?) {
+        if !overlays.markUpSelectedImage() { NSSound.beep() }
+    }
+
     // A picture or link card selected, under or over the caret goes whole (`deleteCollapsedNeighbour`);
     // ⌫ just after a line's marker takes the marker off (`backspaceOnMarker`).
     public override func deleteBackward(_ sender: Any?) {

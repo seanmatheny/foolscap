@@ -169,6 +169,7 @@ final class OverlayController {
             iv.onResize = { [weak self] width in self?.commitWidth(width, key: key) }
             iv.onReveal = { [weak self] in self?.revealLine(forKey: key) }
             iv.onCopy = { [weak self] in self?.copyImage(path: path) ?? false }
+            iv.onMarkUp = { [weak self] in self?.markUp(key: key) }
             #if canImport(AppKit)
             iv.onShowInFinder = { [weak self] in self?.showInFinder(path: path) }
             iv.onMoveBegan = { [weak self] in self?.beginMove(key: key) ?? false }
@@ -307,6 +308,54 @@ final class OverlayController {
         NSWorkspace.shared.activateFileViewerSelecting([fileURL(path)])
     }
     #endif
+
+    // MARK: Marking up a picture
+
+    /// The system's Markup editor while it is up over a picture (one at a time).
+    private var markup: PictureMarkup?
+
+    /// Open the picture in the system's Markup editor (the Mac's Markup extension, Quick
+    /// Look's on the phone). The editor works on a copy outside the notebook; when it hands
+    /// back a changed picture, that is written beside the original and the line is pointed
+    /// at it (`replacePicture`), so ⌘Z brings the unmarked picture back.
+    func markUp(key: Key) {
+        guard markup == nil, textView.isEditable, let overlay = overlays[key],
+              let iv = overlay.view as? ResizableImageView,
+              let original = try? Data(contentsOf: fileURL(iv.path)) else { Platform.beep(); return }
+        let session = PictureMarkup(name: fileURL(iv.path).lastPathComponent, data: original, view: iv) { [weak self] edited in
+            guard let self else { return }
+            self.markup = nil
+            #if canImport(AppKit)
+            self.focusTextView()
+            #endif
+            if let edited, edited != original { self.replacePicture(key: key, with: edited) }
+        }
+        guard session.begin() else { Platform.beep(); return }
+        markup = session
+    }
+
+    /// Mark up the picture the caret rests on. False when none is selected.
+    func markUpSelectedImage() -> Bool {
+        guard let selected = selectedOverlay, selected.isImage else { return false }
+        markUp(key: selected.key)
+        return true
+    }
+
+    /// Write `data` as a new file beside the picture and rewrite its line to show that
+    /// one, keeping the caption and the chosen width: one undoable edit, the original
+    /// file left where it was. The caret ends on the line, so the picture stays selected.
+    func replacePicture(key: Key, with data: Data) {
+        guard let overlay = overlays[key], overlay.lineIndex < textView.styler.blockMap.lines.count else { return }
+        let line = textView.styler.blockMap.lines[overlay.lineIndex]
+        guard case .imageLine(let rawAlt, let path) = line.kind,
+              let name = PictureMarkup.write(data, beside: fileURL(path)) else { Platform.beep(); return }
+        // The path's own folder, as written (`../Attachments/<day>/`), with the new name.
+        let folder = path.lastIndex(of: "/").map { String(path[...$0]) } ?? ""
+        let (alt, width) = BlockMap.imageAlt(rawAlt)
+        let replacement = BlockMap.imageLine(alt: alt, width: width, path: folder + name)
+        guard textView.replace(line.range, with: replacement) else { return }
+        textView.markdownSelection = NSRange(location: line.range.location + (replacement as NSString).length, length: 0)
+    }
 
     // MARK: Images
 
@@ -780,8 +829,8 @@ final class LinkCardView: NSView, SelectableOverlayView {
 }
 
 /// An image with hover badges: a resize grip (bottom-right, drag to scale), a
-/// copy badge and a path badge (top-right; the tooltip shows the file, a click
-/// reveals the markdown). A click selects the picture for ⌘C; a right click
+/// copy badge, a Markup badge and a path badge (top-right; the tooltip shows the file, a
+/// click reveals the markdown). A click selects the picture for ⌘C; a right click
 /// offers the same in a menu; a drag anywhere else on it carries it to another line.
 final class ResizableImageView: NSView, SelectableOverlayView {
     let imageView = NSImageView()
@@ -791,6 +840,8 @@ final class ResizableImageView: NSView, SelectableOverlayView {
     /// Copies the picture to the clipboard; false when the file could not be read.
     var onCopy: (() -> Bool)?
     var onShowInFinder: (() -> Void)?
+    /// Opens the picture in the system's Markup editor.
+    var onMarkUp: (() -> Void)?
     var onSelect: (() -> Void)?
     /// A drag on the picture's body moves it to another line: `onMoveBegan` once the pointer
     /// has gone a few points from the press (false refuses the drag), `onMoveDragged` as it
@@ -807,6 +858,11 @@ final class ResizableImageView: NSView, SelectableOverlayView {
     private let resizeBadge = BadgeView(symbol: "arrow.up.left.and.arrow.down.right")
     private let pathBadge = BadgeView(symbol: "doc.text")
     private let copyBadge = BadgeView(symbol: "doc.on.doc")
+    private let markupBadge = BadgeView(symbol: "pencil.tip.crop.circle")
+    /// The hover badges; the Markup one only where the system has the editor.
+    private var badges: [BadgeView] {
+        PictureMarkup.isAvailable ? [resizeBadge, pathBadge, copyBadge, markupBadge] : [resizeBadge, pathBadge, copyBadge]
+    }
 
     /// Outlined in the accent colour while selected (set by the overlay controller).
     var isSelected = false {
@@ -834,7 +890,9 @@ final class ResizableImageView: NSView, SelectableOverlayView {
         imageView.autoresizingMask = [.width, .height]
         imageView.frame = bounds
         addSubview(imageView)
-        for badge in [resizeBadge, pathBadge, copyBadge] { badge.isHidden = true; addSubview(badge) }
+        for badge in badges { badge.isHidden = true; addSubview(badge) }
+        markupBadge.toolTip = "Markup"
+        markupBadge.onClick = { [weak self] in self?.markUp(nil) }
         resizeBadge.toolTip = "Drag to resize"
         pathBadge.toolTip = path
         pathBadge.onClick = { [weak self] in self?.onReveal?() }
@@ -850,6 +908,7 @@ final class ResizableImageView: NSView, SelectableOverlayView {
         resizeBadge.frame = NSRect(x: bounds.maxX - 28, y: bounds.minY + 6, width: 22, height: 22)
         pathBadge.frame = NSRect(x: bounds.maxX - 28, y: bounds.maxY - 28, width: 22, height: 22)
         copyBadge.frame = NSRect(x: bounds.maxX - 56, y: bounds.maxY - 28, width: 22, height: 22)
+        markupBadge.frame = NSRect(x: bounds.maxX - 84, y: bounds.maxY - 28, width: 22, height: 22)
     }
 
     // MARK: Copying
@@ -861,6 +920,7 @@ final class ResizableImageView: NSView, SelectableOverlayView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.copyBadge.symbol = "doc.on.doc" }
     }
 
+    @objc private func markUp(_ sender: Any?) { onSelect?(); onMarkUp?() }
     @objc private func showInFinder(_ sender: Any?) { onShowInFinder?() }
     @objc private func revealMarkdown(_ sender: Any?) { onReveal?() }
 
@@ -868,6 +928,9 @@ final class ResizableImageView: NSView, SelectableOverlayView {
         onSelect?()
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy Image", action: #selector(copy(_:)), keyEquivalent: "").target = self
+        if PictureMarkup.isAvailable {
+            menu.addItem(withTitle: "Markup", action: #selector(markUp(_:)), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show Markdown", action: #selector(revealMarkdown(_:)), keyEquivalent: "").target = self
         return menu
@@ -894,7 +957,7 @@ final class ResizableImageView: NSView, SelectableOverlayView {
     }
 
     private func setBadgesHidden(_ hidden: Bool) {
-        for badge in [resizeBadge, pathBadge, copyBadge] { badge.isHidden = hidden }
+        for badge in badges { badge.isHidden = hidden }
     }
 
     override func mouseEntered(with event: NSEvent) { setBadgesHidden(false) }

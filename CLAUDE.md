@@ -71,7 +71,7 @@
   opening page),
   `--type=text` (posts key events into the focused text after 2s, e.g. to show tag
   completion; `\n` is Return, `{up}` `{down}` `{left}` `{right}` `{tab}` `{esc}` name
-  keys, `{fold}`/`{unfold}` are ⌥⌘←/→ on the caret's section, `{wait}` pauses a second), `--quick-task` (opens the quick-task panel; `window-shot.sh … all`
+  keys, `{fold}`/`{unfold}` are ⌥⌘←/→ on the caret's section, `{markup}` opens Markup on the picture the caret rests on (after an `{up}` onto it), `{wait}` pauses a second), `--quick-task` (opens the quick-task panel; `window-shot.sh … all`
   captures it), `--backup=file.zip` and `--restore=file.zip` (no confirmation).
   Always use the `flag=value` form with `open Foolscap.app --args …`: a bare
   value argument (a date, a path, any word) makes AppKit treat the launch as
@@ -171,6 +171,29 @@
   fence, not among a fold's hidden lines. Only the picture's line moves; the blank lines round
   it stay where they were. Link cards are not dragged (their clicks are the link view's), and
   the phone has no gesture for it. Synthetic drags are ignored, so only Sean can try the gesture.
+- Marking up a picture (0.29.0, both apps): the system's own Markup editor, nothing drawn by us.
+  On the Mac it is the Markup action extension Notes and Mail use
+  (`/System/Library/PrivateFrameworks/MarkupUI.framework/PlugIns/Markup.appex`), reached as
+  `NSSharingService(named: "com.apple.MarkupUI.Markup")` with the picture view as the source
+  frame, transition image and source window, so the editor opens over the notebook from the
+  picture; `PictureMarkup.isAvailable` hides the menu item and badge where the service is
+  missing. On the phone it is `QLPreviewController` with `.updateContents` (its pen button is
+  Markup). Ways in: the picture's hover badge and right-click menu (the phone's long-press
+  menu), and Format ▸ Mark Up Picture, ⇧⌘A, for the picture the caret rests on
+  (`EditorCommand.markUpPicture`). `PictureMarkup` (FoolscapEditor) hands the editor a copy in a
+  temporary folder, never the notebook's file; `OverlayController.markUp` holds the sitting and,
+  when changed bytes come back, `replacePicture` writes them beside the original as
+  `<name>-markup.<ext>` (`-markup-2`… when marked up again; the extension is the one the bytes'
+  header says) and rewrites the line's path, caption and `|width` kept: one undoable edit, the
+  original file left in place, and no cache to invalidate here or on the other device, since
+  the path is new. Verification: `--type={up}{wait}{markup}` opens the editor (the command is
+  sent to the window's first responder, `EditorCommand.perform(in:)`: a posted ⇧⌘A never
+  reached the menu), and it shows in `screencapture -R` of the screen, not in `window-shot.sh`
+  of the main window; keys posted in-process do not reach the editor (a remote view), so only
+  Sean can draw and click Done. He did on 2026-12-01: Done hands `didShareItems` one
+  `NSItemProvider` offering `public.png` (a PNG whatever went in), Cancel is expected through
+  `didFailToShareItems` (not yet tried). A sitting cut short by a kill leaves its
+  `FoolscapMarkup-<uuid>` folder in the temporary directory for the system to clear.
 - `NSTextView.maxSize` must be set to greatestFiniteMagnitude or the view never
   grows past the clip view and scrolling silently stops.
 - Rotated SwiftUI labels keep their unrotated layout size: collapse them with

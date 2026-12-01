@@ -130,6 +130,7 @@ public enum EditorCommand: CaseIterable, Sendable {
     case heading1, heading2, heading3, heading4, heading5, heading6
     case bulletList, numberedList, task, toggleTaskDone, quote, codeBlock, horizontalRule
     case foldSection, unfoldSection, foldAll, unfoldAll
+    case markUpPicture
 
     var selector: Selector {
         switch self {
@@ -156,6 +157,7 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .unfoldSection: return #selector(MarkdownTextView.unfoldSection(_:))
         case .foldAll: return #selector(MarkdownTextView.foldAllSections(_:))
         case .unfoldAll: return #selector(MarkdownTextView.unfoldAllSections(_:))
+        case .markUpPicture: return #selector(MarkdownTextView.markUpPicture(_:))
         }
     }
 
@@ -185,6 +187,7 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .unfoldSection: return "Unfold Section"
         case .foldAll: return "Fold All Sections"
         case .unfoldAll: return "Unfold All Sections"
+        case .markUpPicture: return "Mark Up Picture"
         }
     }
 
@@ -192,6 +195,12 @@ public enum EditorCommand: CaseIterable, Sendable {
     /// Send the command to the note being edited; beeps when no note has the focus.
     @MainActor public func perform() {
         if !NSApp.sendAction(selector, to: nil, from: nil) { NSSound.beep() }
+    }
+
+    /// Send the command to the note with the focus in `window`, whether or not the app is
+    /// in front (the `--type` flag's `{markup}`). False when nothing there takes it.
+    @MainActor @discardableResult public func perform(in window: NSWindow) -> Bool {
+        window.firstResponder?.tryToPerform(selector, with: nil) ?? false
     }
     #endif
 }

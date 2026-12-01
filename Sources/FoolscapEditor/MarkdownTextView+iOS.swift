@@ -380,6 +380,12 @@ public final class MarkdownTextView: UITextView {
                                   width: width, height: max(1, footerHeight))
     }
 
+    /// The Mac's Format ▸ Mark Up Picture, for a hardware keyboard or a caller with the
+    /// command: Quick Look's Markup over the picture the caret rests on.
+    @objc func markUpPicture(_ sender: Any?) {
+        _ = overlays.markUpSelectedImage()
+    }
+
     // MARK: Pictures from the photo library
 
     /// The bar's photo button: the system picker, presented over the page; the picked

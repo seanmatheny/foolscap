@@ -3,6 +3,7 @@ import AppKit
 import FoolscapCore
 import FoolscapStore
 import FoolscapUI
+import FoolscapEditor
 import FoolscapSections
 import FoolscapScribe
 import FoolscapHighlights
@@ -220,12 +221,14 @@ final class AppModel: AppModelCore {
         // sees keys as it would from the keyboard.
         if let raw = flagValue("--type") {
             // Named keys: {up} {down} {left} {right} {tab} {esc} {paste} (⌘V) {fold} (⌥⌘←, Fold
-            // Section) {unfold} (⌥⌘→) {wait} (a second's pause); \n is Return.
+            // Section) {unfold} (⌥⌘→) {markup} (Format ▸ Mark Up Picture, sent as the command: the
+            // ⇧⌘A key event posted here does not reach the menu) {wait} (a second's pause);
+            // \n is Return.
             let named: [String: (chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = [
                 "up": ("\u{F700}", 126, []), "down": ("\u{F701}", 125, []), "left": ("\u{F702}", 123, []),
                 "right": ("\u{F703}", 124, []), "tab": ("\t", 48, []), "esc": ("\u{1B}", 53, []), "paste": ("v", 9, .command),
                 "fold": ("\u{F702}", 123, [.command, .option]), "unfold": ("\u{F703}", 124, [.command, .option]),
-                "wait": ("", 0, [])]
+                "markup": ("{markup}", 0, []), "wait": ("", 0, [])]
             var keys: [(chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = []
             var rest = Substring(raw.replacingOccurrences(of: "\\n", with: "\n"))
             while let ch = rest.first {
@@ -253,6 +256,14 @@ final class AppModel: AppModelCore {
                     for key in keys {
                         Thread.sleep(forTimeInterval: 0.15)
                         if key.chars.isEmpty { Thread.sleep(forTimeInterval: 1); continue }
+                        if key.chars == "{markup}" {
+                            DispatchQueue.main.async {
+                                if let window = NSApp.window(withWindowNumber: windowNumber) {
+                                    EditorCommand.markUpPicture.perform(in: window)
+                                }
+                            }
+                            continue
+                        }
                         var flags = key.flags
                         if key.chars.unicodeScalars.first.map({ (0xF700...0xF8FF).contains($0.value) }) == true {
                             flags.formUnion([.function, .numericPad])

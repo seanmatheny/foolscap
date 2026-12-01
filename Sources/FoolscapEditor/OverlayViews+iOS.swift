@@ -3,7 +3,7 @@ import UIKit
 import LinkPresentation
 
 /// The picture under an image line on the phone, the twin of the Mac's: a tap
-/// selects it (outlined in the accent colour), a long press offers Copy Image and
+/// selects it (outlined in the accent colour), a long press offers Copy Image, Markup and
 /// Show Markdown. Resizing by drag is the Mac's; the markdown's `|width` is honoured.
 final class ResizableImageView: UIView, UIContextMenuInteractionDelegate, SelectableOverlayView {
     let imageView = UIImageView()
@@ -12,6 +12,8 @@ final class ResizableImageView: UIView, UIContextMenuInteractionDelegate, Select
     var onReveal: (() -> Void)?
     /// Copies the picture to the pasteboard; false when the file could not be read.
     var onCopy: (() -> Bool)?
+    /// Opens the picture in Quick Look, whose pen button is the system's Markup.
+    var onMarkUp: (() -> Void)?
     var onSelect: (() -> Void)?
     var selectionColor: UIColor = .tintColor
     /// The longest side, in pixels, the bitmap shown covers; 0 while decoding.
@@ -52,6 +54,7 @@ final class ResizableImageView: UIView, UIContextMenuInteractionDelegate, Select
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: "Copy Image", image: UIImage(systemName: "doc.on.doc")) { _ in _ = self?.onCopy?() },
+                UIAction(title: "Markup", image: UIImage(systemName: "pencil.tip.crop.circle")) { _ in self?.onMarkUp?() },
                 UIAction(title: "Show Markdown", image: UIImage(systemName: "doc.text")) { _ in self?.onReveal?() },
             ])
         }

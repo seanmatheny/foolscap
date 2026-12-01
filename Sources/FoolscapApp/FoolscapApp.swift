@@ -111,6 +111,7 @@ struct FoolscapApp: App {
                 Button(EditorCommand.quote.title) { EditorCommand.quote.perform() }.keyboardShortcut("'", modifiers: [.command])
                 Button(EditorCommand.codeBlock.title) { EditorCommand.codeBlock.perform() }.keyboardShortcut("c", modifiers: [.command, .option])
                 Button(EditorCommand.horizontalRule.title) { EditorCommand.horizontalRule.perform() }.keyboardShortcut("-", modifiers: [.command, .option])
+                Button(EditorCommand.markUpPicture.title) { EditorCommand.markUpPicture.perform() }.keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
                 Button(EditorCommand.foldSection.title) { EditorCommand.foldSection.perform() }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
                 Button(EditorCommand.unfoldSection.title) { EditorCommand.unfoldSection.perform() }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
