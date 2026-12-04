@@ -15,7 +15,7 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.29.0</string>
+    <string>0.30.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>
@@ -56,6 +56,14 @@
             <string>com.seanmatheny.foolscap.task</string>
             <key>UTTypeDescription</key>
             <string>Foolscap Task</string>
+            <key>UTTypeConformsTo</key>
+            <array><string>public.data</string></array>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.seanmatheny.foolscap.reference-item</string>
+            <key>UTTypeDescription</key>
+            <string>Foolscap Reference Note or Folder</string>
             <key>UTTypeConformsTo</key>
             <array><string>public.data</string></array>
         </dict>

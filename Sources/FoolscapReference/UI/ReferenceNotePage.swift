@@ -60,7 +60,9 @@ struct ReferenceNotePage: View {
                 }
             }
             Button { section.showShelf() } label: {
-                Label(compact ? "Shelf" : "All notes", systemImage: "chevron.left")
+                // Back to the shelf it stands on: its folder's, when it is filed in one.
+                Label(section.openFolder?.name ?? (compact ? "Shelf" : "All notes"), systemImage: "chevron.left")
+                    .lineLimit(1).truncationMode(.middle)
                     .font(theme.type.body.face(12, weight: .semibold))
                     .foregroundStyle(theme.accent.color)
                     .padding(.horizontal, 10).frame(height: 24)
@@ -68,7 +70,7 @@ struct ReferenceNotePage: View {
                     .background(Capsule().fill(theme.accent.color.opacity(0.12)))
             }
             .buttonStyle(.plain)
-            .help("Back to the shelf")
+            .help(section.openFolder.map { "Back to “\($0.name)”" } ?? "Back to the shelf")
         }
     }
 }

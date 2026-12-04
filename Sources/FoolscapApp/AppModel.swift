@@ -78,20 +78,33 @@ final class AppModel: AppModelCore {
             secretsForced = CommandLine.arguments.contains("--secrets")
             setSecretsEnabled(secretsForced || defaults.bool(forKey: SecretsSection.enabledKey))
             referenceForced = CommandLine.arguments.contains { $0 == "--reference" || $0.hasPrefix("--reference=") || $0 == "--reference-sample"
-                || $0.hasPrefix("--reference-cover=") }
+                || $0.hasPrefix("--reference-sample=") || $0.hasPrefix("--reference-cover=") || $0.hasPrefix("--reference-folder=")
+                || $0.hasPrefix("--reference-filter=") }
             setReferenceEnabled(referenceForced || ReferenceSection.isEnabled(defaults))
             rewireSections()
         }
         if section(id: selectedSectionID) == nil { selectedSectionID = sections.first?.id ?? "" }
         if jiraForced { selectedSectionID = JiraSection.sectionID }
         if secretsForced { selectedSectionID = SecretsSection.sectionID }
-        // `--reference` opens the tab on the shelf, `--reference=<Title>` on that note;
-        // `--reference-sample` first fills an empty Reference folder with made-up notes.
+        // `--reference` opens the tab on the shelf, `--reference=<Title>` on that note
+        // (`--reference=Home/Backups` on one in a folder), `--reference-folder=Home/Outside`
+        // on that folder's shelf; `--reference-sample` first fills an empty Reference folder
+        // with made-up notes, `--reference-sample=folders` with some of them in folders.
         if referenceForced, let reference = referenceSection {
             selectedSectionID = ReferenceSection.sectionID
             let title = CommandLine.arguments.first { $0.hasPrefix("--reference=") }.map { String($0.dropFirst("--reference=".count)) }
+            let shelf = CommandLine.arguments.first { $0.hasPrefix("--reference-folder=") }.map { String($0.dropFirst("--reference-folder=".count)) }
             Task {
                 if CommandLine.arguments.contains("--reference-sample") { await reference.addSampleNotes() }
+                if CommandLine.arguments.contains("--reference-sample=folders") { await reference.addSampleNotes(folders: true) }
+                if let shelf, !shelf.isEmpty {
+                    await reference.reload()
+                    reference.showFolder(shelf)
+                }
+                // `--reference-filter=words` types into the shelf's filter.
+                if let words = CommandLine.arguments.first(where: { $0.hasPrefix("--reference-filter=") }) {
+                    reference.filter = String(words.dropFirst("--reference-filter=".count))
+                }
                 if let title, !title.isEmpty { reference.open(path: "\(NotesFolder.referenceDirectoryName)/\(title).md") }
                 // `--reference-cover=<Title>` opens that note's cover picker on the shelf.
                 if let cover = CommandLine.arguments.first(where: { $0.hasPrefix("--reference-cover=") }) {

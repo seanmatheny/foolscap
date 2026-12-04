@@ -62,8 +62,10 @@
   with `FOOLSCAP_SLOW_OPEN=1`, capture with `screencapture`: the curl is a child window), `--search=q`, `--export`,
   `--prefs` (`--prefs-bottom` also scrolls Settings to its end, `--prefs-scroll=400`
   to that many points), `--scribe` (`--scribe=Work/Notebook 3` also opens that notebook), `--jira` (forces the Jira tab on and opens it; `--jira-sample` shows made-up issues without reading the keychain, so a freshly signed debug build raises no token prompt), `--secrets` (the Secrets tab likewise), `--reference` (forces the Reference tab on and opens
-  it on the shelf; `--reference=Title` on that note; `--reference-sample` fills an empty `Reference/` with
-  ten made-up notes, three with covers chosen, for a scratch notebook's screenshots;
+  it on the shelf; `--reference=Title` on that note, `--reference=Home/Backups` on one in a folder;
+  `--reference-folder=Home/Outside` on that folder's shelf, `--reference-filter=words` with the filter typed; `--reference-sample` fills an empty `Reference/` with
+  ten made-up notes, three with covers chosen, for a scratch notebook's screenshots, and
+  `--reference-sample=folders` files five of them in folders (Home, Home/Outside, Work);
   `--reference-cover=Title` opens that note's cover picker on the shelf), `--highlights` (forces the Highlights tab on
   and opens it; `--highlights=books` on the shelf, which is where the tab opens by default, `--highlights=today` on the day's three, `--highlights=search:words` with a search typed in),
   `--window=WxH` (sizes the main window, to see the index tabs shrink to their icons), `--compact` (previews the phone's layout on the Mac: the compact cover, `\.compactPage`, the phone's
@@ -841,9 +843,9 @@
 - Reference (`FoolscapReference`, 0.26.0, both apps): a hard toggle **on unless switched off**
   (`referenceEnabled`, read with `ReferenceSection.isEnabled`, since `bool(forKey:)` reads false when
   unset; `setReferenceEnabled` in `AppModel` and `PhoneModel`; Settings ▸ Reference, `--prefs-tab=reference`;
-  ⌘R; the seventh tab colour, a teal added to every theme). Notes are `Reference/<Title>.md`, top level
-  only for now; the title is the file name (`FileNames.sanitize`). The tab always opens on the shelf
-  (`didLeaveTab` resets `mode`). Covers: a 3:4 cloth board (`NoteCover`), its cloth (`CoverCloth`, 12) and
+  ⌘R; the seventh tab colour, a teal added to every theme). Notes are `Reference/<Title>.md`, or the
+  same in a folder (see "Reference folders"); the title is the file name (`FileNames.sanitize`). The tab
+  always opens on the top shelf (`didLeaveTab` resets `mode` and `folder`). Covers: a 3:4 cloth board (`NoteCover`), its cloth (`CoverCloth`, 12) and
   pattern (`CoverPattern`, 8, drawn in a `Canvas`) derived from the title (`ReferenceCover.derived`:
   FNV-1a of the lower-cased NFC title through SplitMix's finaliser, `StableHash` in Core; never change
   it, or every uncustomised cover recolours), the monogram pressed in (`Embossed(base:)`) unless an SF
@@ -866,3 +868,30 @@
   The shelf's covers are not flattened (`standingOnShelf(flattened: false)`): a `drawingGroup` square
   showed as a paler box round each cover on textured paper (found 2026-11-23; the Highlights shelf
   still flattens and likely shows the same).
+- Reference folders (0.30.0, both apps): a folder on the shelf is a directory under `Reference/`,
+  `NotesFolder.referenceFolderDepth` (3) deep at most (`Reference/A/B/C/Note.md`); none exist until
+  one is made, and anything deeper on disk is neither listed nor indexed. `NotesFolder.listReference`
+  walks the tree once (folders, notes, iCloud placeholders); `ReferenceSection.notes`/`folders` hold
+  every one at every depth and `folder` is the shelf that is open ("" the top one; `didLeaveTab`
+  shuts it, `open(path:)` sets it to the note's folder so the way back from a note is its own shelf,
+  and `reload` climbs to the nearest folder still there). Sidecar keys are the path under
+  `Reference/` ("Cooking/Recipes.md"); a cover derives from the title alone, so filing a note never
+  recolours it. On the shelf folders come first, each a `FolderBox` (a greyboard box the size of a
+  cover holding the covers of its first four notes, name and count under it); a click opens it, the
+  header then reads as a trail (`Crumb`s, every folder it lies in on the Mac, the one above as a way
+  back on the phone) and the `folder.badge.plus` button makes a folder in the open one (gone at the
+  third level). Filing: notes and folders are `.draggable(ReferenceDrag)` (the UTType
+  `com.seanmatheny.foolscap.reference-item` is declared in both Info.plists) onto a folder or a crumb
+  (`ReferenceSection.drop`), and every menu has Move to ▸, which is the only way Claude can exercise
+  it: synthetic drags are ignored. Covers and boxes take taps with `onTapGesture`, not a `Button`: on
+  the Mac a button keeps the mouse and a drag never starts. `moveFolder` refuses a folder into itself
+  and one whose levels (`height(of:)`) would pass the third. A filter typed looks through every folder
+  under the open one and captions a match with where it is. The store does the moving
+  (`NotebookLibrary.moveNote`, `moveFolder`, `removeFolder`, `createFolder`) and, since picture links
+  are written relative to the note's own folder, rewrites them for the new depth (`RelativeLinks` in
+  Core: picture lines only, a picture that moved with its folder followed), putting the file's date
+  back so "Recent" does not take filing for editing. `AttachmentImporter` counts the note's depth, so
+  a picture pasted into a filed note goes to the notebook's `Attachments/misc`, never to an
+  `Attachments` inside `Reference/` (which would show as a folder). A folder renamed or moved in
+  Finder keeps its notes' covers (`carryOver` pairs each customised note gone with the one new note
+  of its file name, size and date). Backups carry files, so an empty folder does not survive a restore.

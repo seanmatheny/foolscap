@@ -21,7 +21,9 @@ final class ReferenceSearchProvider: SearchProvider {
             return try index.searchNotes(query, limit: limit, scope: scope).map { note in
                 try Task.checkCancellation()
                 let text = (try? FileIO.read(folder.url(forRelativePath: note.path))).map { String(decoding: $0, as: UTF8.self) }
-                let title = ReferenceNote.title(forKey: ReferenceNote.key(forPath: note.path))
+                // A note in a folder says which: "Reference · Cooking › Recipes".
+                let key = ReferenceNote.key(forPath: note.path)
+                let title = ReferenceFolder.trail(key.hasSuffix(".md") ? String(key.dropLast(3)) : key)
                 return SearchHit(sectionID: sectionID, title: "Reference · " + title, snippet: note.snippet,
                                  route: SectionRoute(path: note.path, line: text.flatMap(search.firstMatchingLine)))
             }

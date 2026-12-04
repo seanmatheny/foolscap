@@ -201,27 +201,15 @@ public final class NotebookLibrary {
 
     /// Move a note to `newPath` (relative), saving its edits first. Refuses to replace a
     /// file that is there. The old document is dropped: open the new path afterwards.
+    /// A note that lands in another folder has its picture links written for where it
+    /// now is (`RelativeLinks`).
     public func moveNote(from rawOld: String, to rawNew: String) async throws {
         let old = rawOld.precomposedStringWithCanonicalMapping, new = rawNew.precomposedStringWithCanonicalMapping
         await save()
         let from = folder.url(forRelativePath: old), to = folder.url(forRelativePath: new), presenter = watcher
         try await Task.detached(priority: .userInitiated) {
-            // A rename that only changes case is the same file on a case-insensitive volume.
-            let sameFile = from.path.lowercased() == to.path.lowercased()
-            guard sameFile || !FileManager.default.fileExists(atPath: to.path) else { throw CocoaError(.fileWriteFileExists) }
-            var coordError: NSError?
-            var result: Result<Void, Error> = .success(())
-            let coordinator = NSFileCoordinator(filePresenter: presenter)
-            coordinator.coordinate(writingItemAt: from, options: .forMoving, writingItemAt: to, options: .forReplacing,
-                                   error: &coordError) { a, b in
-                result = Result {
-                    try FileManager.default.createDirectory(at: b.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try FileManager.default.moveItem(at: a, to: b)
-                    coordinator.item(at: a, didMoveTo: b)
-                }
-            }
-            if let coordError { throw coordError }
-            try result.get()
+            try Self.moveItem(from: from, to: to, presenter: presenter)
+            Self.relink(to, movedFrom: old, to: new, folder: nil, presenter: presenter)
         }.value
         documents[old] = nil
         await rescan()
@@ -234,19 +222,119 @@ public final class NotebookLibrary {
         await save()
         let url = folder.url(forRelativePath: path), presenter = watcher
         try await Task.detached(priority: .userInitiated) {
+            try Self.removeItem(at: url, permanently: permanently, presenter: presenter)
+        }.value
+        documents[path] = nil
+        await rescan()
+    }
+
+    // MARK: Folders of notes
+
+    /// Make an empty folder at `path` (relative). Refuses when something is there already.
+    public func createFolder(atRelativePath rawPath: String) async throws {
+        let url = folder.url(forRelativePath: rawPath.precomposedStringWithCanonicalMapping), presenter = watcher
+        try await Task.detached(priority: .userInitiated) {
+            guard !FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileWriteFileExists) }
             var coordError: NSError?
             var result: Result<Void, Error> = .success(())
-            NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: .forDeleting, error: &coordError) { u in
-                result = Result {
-                    if permanently { try FileManager.default.removeItem(at: u) }
-                    else { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
-                }
+            NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: [], error: &coordError) { u in
+                result = Result { try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true) }
             }
             if let coordError { throw coordError }
             try result.get()
         }.value
-        documents[path] = nil
+        notifyFolderChanged()
+    }
+
+    /// Move a folder of notes, and everything in it, to `newPath` (relative), saving
+    /// every edit first. Refuses to replace anything that is there. The documents under
+    /// the old path are dropped, and each note's picture links are written for where it
+    /// now is: a picture that moved with the folder is followed, one left behind (in
+    /// `Attachments/`) is reached from the new depth.
+    public func moveFolder(from rawOld: String, to rawNew: String) async throws {
+        let old = rawOld.precomposedStringWithCanonicalMapping, new = rawNew.precomposedStringWithCanonicalMapping
+        await save()
+        let from = folder.url(forRelativePath: old), to = folder.url(forRelativePath: new), presenter = watcher
+        try await Task.detached(priority: .userInitiated) {
+            try Self.moveItem(from: from, to: to, presenter: presenter)
+            // Relative paths from the path-based enumerator, as in `notebookFiles`.
+            guard let items = FileManager.default.enumerator(atPath: to.path) else { return }
+            while let rel = items.nextObject() as? String {
+                guard rel.hasSuffix(".md"), !(rel as NSString).lastPathComponent.hasPrefix("."),
+                      items.fileAttributes?[.type] as? FileAttributeType == .typeRegular else { continue }
+                let suffix = "/" + rel.precomposedStringWithCanonicalMapping
+                Self.relink(to.appendingPathComponent(rel), movedFrom: old + suffix, to: new + suffix,
+                            folder: (old, new), presenter: presenter)
+            }
+        }.value
+        dropDocuments(under: old)
         await rescan()
+        notifyFolderChanged()
+    }
+
+    /// Put a folder of notes, and everything in it, in the Trash (`permanently`: delete
+    /// it outright), saving every edit first.
+    public func removeFolder(atRelativePath rawPath: String, permanently: Bool = false) async throws {
+        let path = rawPath.precomposedStringWithCanonicalMapping
+        await save()
+        let url = folder.url(forRelativePath: path), presenter = watcher
+        try await Task.detached(priority: .userInitiated) {
+            try Self.removeItem(at: url, permanently: permanently, presenter: presenter)
+        }.value
+        dropDocuments(under: path)
+        await rescan()
+        notifyFolderChanged()
+    }
+
+    private func dropDocuments(under directory: String) {
+        for path in documents.keys where path.hasPrefix(directory + "/") { documents[path] = nil }
+    }
+
+    /// A coordinated move of a file or a folder that replaces nothing.
+    nonisolated private static func moveItem(from: URL, to: URL, presenter: NSFilePresenter?) throws {
+        // A rename that only changes case is the same file on a case-insensitive volume.
+        let sameFile = from.path.lowercased() == to.path.lowercased()
+        guard sameFile || !FileManager.default.fileExists(atPath: to.path) else { throw CocoaError(.fileWriteFileExists) }
+        var coordError: NSError?
+        var result: Result<Void, Error> = .success(())
+        let coordinator = NSFileCoordinator(filePresenter: presenter)
+        coordinator.coordinate(writingItemAt: from, options: .forMoving, writingItemAt: to, options: .forReplacing,
+                               error: &coordError) { a, b in
+            result = Result {
+                try FileManager.default.createDirectory(at: b.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: a, to: b)
+                coordinator.item(at: a, didMoveTo: b)
+            }
+        }
+        if let coordError { throw coordError }
+        try result.get()
+    }
+
+    nonisolated private static func removeItem(at url: URL, permanently: Bool, presenter: NSFilePresenter?) throws {
+        var coordError: NSError?
+        var result: Result<Void, Error> = .success(())
+        NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: url, options: .forDeleting, error: &coordError) { u in
+            result = Result {
+                if permanently { try FileManager.default.removeItem(at: u) }
+                else { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+            }
+        }
+        if let coordError { throw coordError }
+        try result.get()
+    }
+
+    /// Rewrite the picture links of the note now at `url` for its move from `old` to
+    /// `new` (relative paths), keeping the file's date: filing a note is not editing it,
+    /// and the shelf's "Recent" order goes by that date. A note with no link to change,
+    /// or one that is not UTF-8, is left as it is.
+    nonisolated private static func relink(_ url: URL, movedFrom old: String, to new: String,
+                                           folder: (from: String, to: String)?, presenter: NSFilePresenter?) {
+        guard let data = try? FileIO.read(url, presenter: presenter), let text = String(data: data, encoding: .utf8) else { return }
+        let fixed = RelativeLinks.relinked(text, noteMovedFrom: old, to: new, folder: folder)
+        guard fixed != text else { return }
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate]
+        guard (try? FileIO.write(Data(fixed.utf8), to: url, presenter: presenter)) != nil, let modified else { return }
+        try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
     /// The Reference covers' sidecar as it is on disk, read off the main actor.

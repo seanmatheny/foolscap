@@ -12,7 +12,9 @@ struct ReferencePage: View {
         ZStack {
             switch section.mode {
             case .shelf:
+                // Each folder's shelf is a view of its own, so one fades into the next from the top.
                 ReferenceShelf(section: section)
+                    .id(section.folder)
                     .transition(.opacity)
             case .note(let path):
                 ReferenceNotePage(section: section, path: path)
@@ -21,6 +23,7 @@ struct ReferencePage: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: section.mode)
+        .animation(.easeInOut(duration: 0.18), value: section.folder)
         .foregroundStyle(theme.ink.color)
         .task { await section.reload() }
     }
@@ -35,7 +38,7 @@ struct ReferenceSettingsPane: View {
             Text("By title").tag(ReferenceSort.title)
             Text("Recently edited first").tag(ReferenceSort.edited)
         }
-        Text("Notes live in the Reference folder of your notebook, one file each. Their covers are kept beside them in a small file the iPhone reads too.")
+        Text("Notes live in the Reference folder of your notebook, one file each, and the shelf's folders are folders there (three deep at most). The covers are kept beside them in a small file the iPhone reads too.")
             .font(.caption).foregroundStyle(.secondary)
     }
 }

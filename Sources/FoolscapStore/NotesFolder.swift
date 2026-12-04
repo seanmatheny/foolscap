@@ -47,21 +47,55 @@ public struct NotesFolder: Hashable, Sendable {
         return out
     }
 
-    /// Notes at the top of `Reference/`, sorted by name; placeholders and dot files skipped.
-    public func listReferenceNotes() -> [URL] {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: referenceDirectory.path) else { return [] }
-        return names.filter { !$0.hasPrefix(".") && $0.hasSuffix(".md") }.sorted()
-            .map { referenceDirectory.appendingPathComponent($0) }
-            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+    /// How deep the Reference shelf's folders go: `Reference/A/B/C/Note.md`. Anything
+    /// deeper on disk is left alone, neither listed nor indexed.
+    public static let referenceFolderDepth = 3
+
+    /// What `Reference/` holds, from one walk of it.
+    public struct ReferenceListing: Sendable {
+        /// The folders, relative to `Reference/` ("Cooking", "Cooking/Baking"), a parent before its children.
+        public var folders: [String] = []
+        /// The notes on this device.
+        public var notes: [URL] = []
+        /// iCloud placeholders (`.Title.md.icloud`), as the note URLs they stand for: the
+        /// phone lists a note it has not downloaded yet.
+        public var placeholders: [URL] = []
     }
 
-    /// iCloud placeholders in `Reference/` (`.Title.md.icloud`), as the note URLs they stand for:
-    /// the phone lists a note it has not downloaded yet.
-    public func listReferencePlaceholders() -> [URL] {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: referenceDirectory.path) else { return [] }
-        return names.filter { $0.hasPrefix(".") && $0.hasSuffix(".md.icloud") }.sorted()
-            .map { referenceDirectory.appendingPathComponent(String($0.dropFirst().dropLast(".icloud".count))) }
+    /// The notes and folders under `Reference/`, folders `referenceFolderDepth` deep at
+    /// most, each directory's entries in name order. Dot files are skipped, as is anything
+    /// that is neither a folder nor a `.md` file.
+    public func listReference() -> ReferenceListing {
+        let fm = FileManager.default
+        var out = ReferenceListing()
+        func walk(_ directory: URL, key: String, depth: Int) {
+            guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+            for name in names.sorted() {
+                if name.hasPrefix(".") {
+                    if name.hasSuffix(".md.icloud"), let real = ICloudPlaceholders.realName(forPlaceholder: name) {
+                        out.placeholders.append(directory.appendingPathComponent(real))
+                    }
+                    continue
+                }
+                let url = directory.appendingPathComponent(name)
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+                if isDirectory.boolValue {
+                    guard depth < NotesFolder.referenceFolderDepth else { continue }
+                    let sub = (key.isEmpty ? name : key + "/" + name).precomposedStringWithCanonicalMapping
+                    out.folders.append(sub)
+                    walk(url, key: sub, depth: depth + 1)
+                } else if name.hasSuffix(".md") {
+                    out.notes.append(url)
+                }
+            }
+        }
+        walk(referenceDirectory, key: "", depth: 0)
+        return out
     }
+
+    /// The notes under `Reference/`, in its folders too; placeholders and dot files skipped.
+    public func listReferenceNotes() -> [URL] { listReference().notes }
 
     /// Book files at the top of `Highlights/`, sorted by name; placeholders and dot files skipped.
     public func listHighlightNotes() -> [URL] {

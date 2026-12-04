@@ -2,8 +2,9 @@ import Foundation
 import FoolscapCore
 
 /// The Reference tab's covers: one sidecar, `Reference/.foolscap-covers.json`, never
-/// anything in a note. Keys are paths relative to `Reference/` ("Recipes.md"); each
-/// entry's fields are optional (a missing one is the look the title derives):
+/// anything in a note. Keys are paths relative to `Reference/` ("Recipes.md", or
+/// "Cooking/Recipes.md" for a note in a folder); each entry's fields are optional (a
+/// missing one is the look the title derives):
 ///
 ///     {"covers":{"Recipes.md":{"cloth":"teal","pattern":"dots","symbol":"fork.knife"}},"format":1}
 ///
@@ -75,6 +76,30 @@ public enum ReferenceCovers {
     public static func removing(_ key: String, in document: Document) -> Document {
         var all = covers(document)
         guard all.removeValue(forKey: key) != nil else { return document }
+        var doc = document
+        doc["covers"] = .object(all)
+        return doc
+    }
+
+    /// `document` with every entry under the folder `old` ("Cooking") under `new`
+    /// ("Home/Cooking") instead: the folder was renamed or filed in another.
+    public static func movingFolder(_ old: String, to new: String, in document: Document) -> Document {
+        var all = covers(document)
+        let prefix = old + "/"
+        let inside = all.keys.filter { $0.hasPrefix(prefix) }
+        guard !inside.isEmpty, old != new else { return document }
+        for key in inside { all[new + "/" + key.dropFirst(prefix.count)] = all.removeValue(forKey: key) }
+        var doc = document
+        doc["covers"] = .object(all)
+        return doc
+    }
+
+    /// `document` without the entries under the folder `key`: it went to the Trash.
+    public static func removingFolder(_ key: String, in document: Document) -> Document {
+        var all = covers(document)
+        let inside = all.keys.filter { $0.hasPrefix(key + "/") }
+        guard !inside.isEmpty else { return document }
+        for key in inside { all[key] = nil }
         var doc = document
         doc["covers"] = .object(all)
         return doc

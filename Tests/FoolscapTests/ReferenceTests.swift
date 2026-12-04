@@ -2,6 +2,7 @@ import Testing
 import Foundation
 @testable import FoolscapCore
 @testable import FoolscapStore
+@testable import FoolscapEditor
 @testable import FoolscapReference
 
 @Suite struct ReferenceCoverTests {
@@ -65,9 +66,83 @@ import Foundation
         #expect(try ReferenceCovers.encode(ReferenceCovers.decode(once)) == once)
     }
 
+    @Test func aFolderTakesItsEntriesAlong() {
+        var doc: ReferenceCovers.Document = [:]
+        doc = ReferenceCovers.setting(CoverChoice(cloth: .teal), for: "Cooking/Recipes.md", in: doc)
+        doc = ReferenceCovers.setting(CoverChoice(cloth: .navy), for: "Cooking/Baking/Bread.md", in: doc)
+        // The folder's name begins this note's, but it is not in the folder.
+        doc = ReferenceCovers.setting(CoverChoice(cloth: .moss), for: "Cookingware.md", in: doc)
+        let moved = ReferenceCovers.movingFolder("Cooking", to: "Home/Kitchen", in: doc)
+        #expect(ReferenceCovers.choices(in: moved) == ["Home/Kitchen/Recipes.md": CoverChoice(cloth: .teal),
+                                                       "Home/Kitchen/Baking/Bread.md": CoverChoice(cloth: .navy),
+                                                       "Cookingware.md": CoverChoice(cloth: .moss)])
+        let binned = ReferenceCovers.removingFolder("Home/Kitchen", in: moved)
+        #expect(ReferenceCovers.choices(in: binned) == ["Cookingware.md": CoverChoice(cloth: .moss)])
+    }
+
     @Test func unknownNamesReadAsDerived() {
         let doc = ReferenceCovers.decode(Data(#"{"covers":{"A.md":{"cloth":"tartan","pattern":"paisley"}}}"#.utf8))
         #expect(ReferenceCovers.choices(in: doc)["A.md"] == CoverChoice())
+    }
+}
+
+/// A note's pictures are linked from its own folder, so filing it elsewhere rewrites them.
+@Suite struct RelativeLinksTests {
+    @Test func linksAreWrittenFromTheNotesOwnFolder() {
+        #expect(RelativeLinks.link(from: "Reference/Recipes.md", to: "Attachments/misc/a.png") == "../Attachments/misc/a.png")
+        #expect(RelativeLinks.link(from: "Reference/Cooking/Recipes.md", to: "Attachments/misc/a.png") == "../../Attachments/misc/a.png")
+        #expect(RelativeLinks.link(from: "Tasks.md", to: "Attachments/misc/a.png") == "Attachments/misc/a.png")
+        #expect(RelativeLinks.link(from: "Reference/A/n.md", to: "Reference/A/pics/a.png") == "pics/a.png")
+        #expect(RelativeLinks.target(of: "../Attachments/misc/a.png", in: "Reference/Recipes.md") == "Attachments/misc/a.png")
+        #expect(RelativeLinks.target(of: "https://example.com/a.png", in: "Reference/Recipes.md") == nil)
+        #expect(RelativeLinks.target(of: "/tmp/a.png", in: "Reference/Recipes.md") == nil)
+        // Out of the notebook altogether: not ours to follow.
+        #expect(RelativeLinks.target(of: "../../a.png", in: "Reference/Recipes.md") == nil)
+    }
+
+    @Test func aFiledNotesPicturesAreRelinked() {
+        let text = """
+        # Recipes
+
+        ![dal|300](../Attachments/misc/dal.png)
+
+        ```
+        ![not this](../Attachments/misc/x.png)
+        ```
+        ![web](https://example.com/a.png)
+        See ![inline](../Attachments/misc/y.png) here.
+
+        """
+        let filed = RelativeLinks.relinked(text, noteMovedFrom: "Reference/Recipes.md", to: "Reference/Cooking/Recipes.md")
+        #expect(filed == text.replacingOccurrences(of: "![dal|300](../Attachments", with: "![dal|300](../../Attachments"))
+        // And out again.
+        #expect(RelativeLinks.relinked(filed, noteMovedFrom: "Reference/Cooking/Recipes.md", to: "Reference/Recipes.md") == text)
+        // A rename in place changes nothing.
+        #expect(RelativeLinks.relinked(text, noteMovedFrom: "Reference/Recipes.md", to: "Reference/Cooking.md") == text)
+    }
+
+    @Test func aPictureThatMovedWithItsFolderIsFollowed() {
+        let text = "![a](pics/a.png)\n![b](../../Attachments/misc/b.png)\n"
+        let moved = RelativeLinks.relinked(text, noteMovedFrom: "Reference/A/n.md", to: "Reference/B/A/n.md",
+                                           folder: ("Reference/A", "Reference/B/A"))
+        #expect(moved == "![a](pics/a.png)\n![b](../../../Attachments/misc/b.png)\n")
+        // The note alone moved: the picture stayed where it was.
+        #expect(RelativeLinks.relinked("![a](pics/a.png)\n", noteMovedFrom: "Reference/A/n.md", to: "Reference/n.md") == "![a](A/pics/a.png)\n")
+    }
+
+    /// A picture pasted into a filed note goes to the notebook's `Attachments/`, not to
+    /// one inside `Reference/`, and is linked from the note's depth.
+    @Test @MainActor func aFiledNotesNewPicturesGoToTheNotebooksAttachments() {
+        let root = URL(fileURLWithPath: "/tmp/notebook")
+        func document(_ path: String) -> NoteDocument { NoteDocument(path: path, url: root.appendingPathComponent(path), day: nil) }
+        let file = root.appendingPathComponent("Attachments/misc/a.png")
+        for path in ["Reference/Recipes.md", "Reference/Cooking/Recipes.md", "Reference/Cooking/Baking/Bread/Loaf.md"] {
+            let doc = document(path)
+            #expect(AttachmentImporter.attachmentsDirectory(for: doc).path == root.appendingPathComponent("Attachments/misc").path)
+            #expect(RelativeLinks.target(of: AttachmentImporter.relativePath(for: file, document: doc), in: path) == "Attachments/misc/a.png")
+        }
+        #expect(AttachmentImporter.relativePath(for: file, document: document("Reference/Recipes.md")) == "../Attachments/misc/a.png")
+        #expect(AttachmentImporter.relativePath(for: file, document: document("Reference/Cooking/Recipes.md")) == "../../Attachments/misc/a.png")
     }
 }
 
@@ -178,6 +253,159 @@ import Foundation
         #expect(try index.searchNotes("passport", scope: .under("Reference/")).map(\.path) == ["Reference/Packing.md"])
         #expect(try index.searchNotes("passport", scope: .notUnderAny(["Scribe/", "Highlights/", "Reference/"])).isEmpty)
         #expect(try index.tasks().isEmpty)
+    }
+
+    // MARK: Folders
+
+    @Test func aFolderHoldsNotes() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await section.create(title: "Recipes")
+        section.showShelf()
+        let cooking = try await section.createFolder(name: "Cooking")
+        #expect(cooking.key == "Cooking" && section.folders == [cooking])
+        await #expect(throws: ReferenceError.folderExists("Cooking")) { try await section.createFolder(name: "cooking") }
+        await #expect(throws: ReferenceError.emptyFolderName) { try await section.createFolder(name: " . ") }
+
+        // Filed, the note takes its chosen cover along.
+        let recipes = try #require(section.notes.first)
+        await section.setCover(CoverChoice(symbol: "fork.knife"), for: recipes)
+        try await section.move(recipes, to: "Cooking")
+        #expect(section.notes.map(\.key) == ["Cooking/Recipes.md"])
+        #expect(FileManager.default.fileExists(atPath: folder.url(forRelativePath: "Reference/Cooking/Recipes.md").path))
+        #expect(section.choices == ["Cooking/Recipes.md": CoverChoice(symbol: "fork.knife")])
+        // The top shelf shows the folder, the folder's shelf the note.
+        #expect(section.shelf.isEmpty && section.shelfFolders == [cooking])
+        #expect(section.previews(for: cooking).map(\.title) == ["Recipes"])
+        section.showFolder("Cooking")
+        #expect(section.shelf.map(\.title) == ["Recipes"] && section.shelfFolders.isEmpty)
+
+        // A note started in the open folder is written there, and the way back from it is that folder.
+        let bread = try await section.create(title: "Bread")
+        #expect(bread == "Reference/Cooking/Bread.md" && section.folder == "Cooking")
+        // The same title on another shelf is another note, but the two cannot share a folder.
+        section.showFolder("")
+        try await section.create(title: "Bread")
+        let loose = try #require(section.notes.first { $0.key == "Bread.md" })
+        await #expect(throws: ReferenceError.exists("Bread")) { try await section.move(loose, to: "Cooking") }
+        #expect(section.mode == .note("Reference/Bread.md"))
+
+        // Out again, cover and all.
+        let filed = try #require(section.notes.first { $0.key == "Cooking/Recipes.md" })
+        try await section.move(filed, to: "")
+        #expect(section.choices == ["Recipes.md": CoverChoice(symbol: "fork.knife")])
+        #expect(section.destinations(for: filed) == [""])
+    }
+
+    @Test func filingANoteKeepsItsPicturesAndItsDate() async throws {
+        let (section, library, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await library.createNote(atRelativePath: "Reference/Dal.md", text: "# Dal\n\n![dal](../Attachments/misc/dal.png)\n")
+        let written = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: folder.url(forRelativePath: "Reference/Dal.md").path)
+        try await section.createFolder(name: "Cooking")
+        section.showFolder("Cooking")
+        try await section.createFolder(name: "Indian")
+        let dal = try #require(section.notes.first)
+        try await section.move(dal, to: "Cooking/Indian")
+        let moved = folder.url(forRelativePath: "Reference/Cooking/Indian/Dal.md")
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "# Dal\n\n![dal](../../../Attachments/misc/dal.png)\n")
+        // Filing is not editing: "Recent" still goes by when it was written.
+        let date = try #require(try FileManager.default.attributesOfItem(atPath: moved.path)[.modificationDate] as? Date)
+        #expect(abs(date.timeIntervalSince(written)) < 1)
+        #expect(abs((section.notes.first?.modified ?? .distantPast).timeIntervalSince(written)) < 1)
+    }
+
+    @Test func foldersGoThreeDeep() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await section.createFolder(name: "A")
+        section.showFolder("A")
+        try await section.createFolder(name: "B")
+        section.showFolder("A/B")
+        try await section.createFolder(name: "C")
+        section.showFolder("A/B/C")
+        #expect(!section.canAddFolder)
+        #expect(section.crumbs.map(\.key) == ["A", "A/B"] && section.openFolder?.name == "C")
+        await #expect(throws: ReferenceError.tooDeep) { try await section.createFolder(name: "D") }
+
+        section.showFolder("")
+        let other = try await section.createFolder(name: "Other")
+        let a = ReferenceFolder(key: "A")
+        // A is three levels tall: there is nowhere to file it but the top shelf, where it is.
+        #expect(section.destinations(for: a).isEmpty)
+        await #expect(throws: ReferenceError.tooDeep) { try await section.moveFolder(a, into: "Other") }
+        await #expect(throws: ReferenceError.intoItself) { try await section.moveFolder(a, into: "A/B") }
+        // Other fits in A and in A/B, not in A/B/C.
+        #expect(section.destinations(for: other) == ["A", "A/B"])
+        try await section.moveFolder(other, into: "A/B")
+        #expect(section.folders.map(\.key) == ["A", "A/B", "A/B/C", "A/B/Other"])
+
+        // A fourth level made by hand is left alone: neither its folder nor its notes are listed.
+        try FileManager.default.createDirectory(at: folder.url(forRelativePath: "Reference/A/B/C/D"), withIntermediateDirectories: true)
+        try "# Deep\n".write(to: folder.url(forRelativePath: "Reference/A/B/C/D/Deep.md"), atomically: true, encoding: .utf8)
+        try "# Fine\n".write(to: folder.url(forRelativePath: "Reference/A/B/C/Fine.md"), atomically: true, encoding: .utf8)
+        await section.reload()
+        #expect(section.notes.map(\.key) == ["A/B/C/Fine.md"])
+        #expect(section.folders.map(\.key) == ["A", "A/B", "A/B/C", "A/B/Other"])
+    }
+
+    @Test func aFolderRenamedOrBinnedTakesItsNotesAndCoversAlong() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await section.createFolder(name: "Home")
+        section.showFolder("Home")
+        try await section.create(title: "Boiler")
+        let boiler = try #require(section.notes.first)
+        await section.setCover(CoverChoice(cloth: .rust), for: boiler)
+
+        // Renamed with one of its notes open: the note stays open, where it now is.
+        try await section.renameFolder(ReferenceFolder(key: "Home"), to: "House")
+        #expect(section.folders.map(\.key) == ["House"])
+        #expect(section.mode == .note("Reference/House/Boiler.md") && section.folder == "House")
+        #expect(section.choices == ["House/Boiler.md": CoverChoice(cloth: .rust)])
+
+        try await section.removeFolder(ReferenceFolder(key: "House"), permanently: true)
+        #expect(section.notes.isEmpty && section.folders.isEmpty && section.choices.isEmpty)
+        #expect(section.mode == .shelf && section.folder == "")
+        #expect(!FileManager.default.fileExists(atPath: folder.url(forRelativePath: "Reference/House").path))
+    }
+
+    @Test func aFolderRenamedOutsideTheAppKeepsItsCovers() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await section.createFolder(name: "Home")
+        section.showFolder("Home")
+        try await section.create(title: "Boiler")
+        try await section.create(title: "Network")
+        for note in section.notes {
+            await section.setCover(CoverChoice(cloth: note.title == "Boiler" ? .rust : .navy), for: note)
+        }
+        try FileManager.default.moveItem(at: folder.url(forRelativePath: "Reference/Home"), to: folder.url(forRelativePath: "Reference/House"))
+        await section.reload()
+        #expect(section.choices == ["House/Boiler.md": CoverChoice(cloth: .rust), "House/Network.md": CoverChoice(cloth: .navy)])
+        // The folder that was open is gone: the shelf is back at the top.
+        #expect(section.mode == .shelf && section.folder == "")
+    }
+
+    @Test func notesInFoldersAreIndexedAndFiltered() async throws {
+        let (section, library, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        try await library.createNote(atRelativePath: "Reference/Travel/Lists/Packing.md", text: "# Packing\n\n- [ ] Passport #travel\n")
+        await library.rescan()
+        #expect(try library.index.searchNotes("passport", scope: .under("Reference/")).map(\.path) == ["Reference/Travel/Lists/Packing.md"])
+        #expect(try library.index.tasks().isEmpty)
+        await section.reload()
+        #expect(section.folders.map(\.key) == ["Travel", "Travel/Lists"])
+        #expect(section.shelf.isEmpty && section.shelfFolders.map(\.key) == ["Travel"])
+        // A filter looks through the folders under the open one, and says where a match is.
+        section.filter = "pack"
+        #expect(section.shelf.map(\.key) == ["Travel/Lists/Packing.md"] && section.shelfFolders.isEmpty)
+        #expect(section.trail(to: "Travel/Lists") == "Travel › Lists")
+        section.filter = "lis"
+        #expect(section.shelf.isEmpty && section.shelfFolders.map(\.key) == ["Travel/Lists"])
+        section.showFolder("Travel")
+        #expect(section.filter.isEmpty && section.trail(to: "Travel/Lists") == "Lists")
     }
 
     @Test func notebookFilesCarryTheFolderAndItsCovers() throws {

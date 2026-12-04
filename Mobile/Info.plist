@@ -56,6 +56,16 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.seanmatheny.foolscap.task</string>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Foolscap Reference Note or Folder</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.seanmatheny.foolscap.reference-item</string>
+		</dict>
 	</array>
 </dict>
 </plist>

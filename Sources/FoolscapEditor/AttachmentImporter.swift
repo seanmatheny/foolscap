@@ -15,15 +15,28 @@ import FoolscapUI
 enum AttachmentImporter {
     static let imageTypes: [UTType] = [.png, .jpeg, .gif, .tiff, .heic, .webP, .bmp]
 
-    /// Directory for a note's attachments: `Attachments/<day>/` beside `Daily/`.
+    /// How many folders the note sits under in the notebook: 1 for `Daily/2026-12-05.md`
+    /// and `Reference/Recipes.md`, 2 for `Reference/Cooking/Recipes.md`.
+    /// A document whose path is not where its file is (a throwaway one) counts as 1.
+    private static func depth(of document: NoteDocument) -> Int {
+        let file = document.url.path.precomposedStringWithCanonicalMapping
+        guard !document.path.hasPrefix("/"), file.hasSuffix("/" + document.path) else { return 1 }
+        return max(0, document.path.split(separator: "/").count - 1)
+    }
+
+    /// Directory for a note's attachments: `Attachments/<day>/` at the notebook's root,
+    /// however deep the note is filed.
     static func attachmentsDirectory(for document: NoteDocument) -> URL {
-        let root = document.url.deletingLastPathComponent().deletingLastPathComponent()
+        var root = document.url.deletingLastPathComponent()
+        for _ in 0..<depth(of: document) { root = root.deletingLastPathComponent() }
         return root.appendingPathComponent("Attachments", isDirectory: true)
             .appendingPathComponent(document.day?.string ?? "misc", isDirectory: true)
     }
 
+    /// The link from the note to a file in its attachments directory: `../Attachments/…`
+    /// from a daily note, `../../Attachments/…` from a note in a Reference folder.
     static func relativePath(for file: URL, document: NoteDocument) -> String {
-        "../Attachments/\(document.day?.string ?? "misc")/\(file.lastPathComponent)"
+        String(repeating: "../", count: depth(of: document)) + "Attachments/\(document.day?.string ?? "misc")/\(file.lastPathComponent)"
     }
 
     /// Write PNG data for an image and return the markdown line.
