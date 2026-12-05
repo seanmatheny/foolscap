@@ -163,7 +163,7 @@ GIT_COUNT     := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 # The first signed build must target the cabled phone itself (`make ios IOS_DESTINATION=id=$(IOS_UDID)`):
 # a free team has no devices until a build registers one, and only a device destination does that.
 IOS_DESTINATION ?= generic/platform=iOS
-IOS_XCODEBUILD := xcodebuild build -project $(IOS_PROJECT) -scheme $(IOS_SCHEME) -configuration $(IOS_CONFIG) \
+IOS_XCODEBUILD = xcodebuild build -project $(IOS_PROJECT) -scheme $(IOS_SCHEME) -configuration $(IOS_CONFIG) \
   -destination '$(IOS_DESTINATION)' -derivedDataPath "$(abspath $(IOS_DERIVED))" \
   MARKETING_VERSION=$(APP_VERSION) CURRENT_PROJECT_VERSION=$(GIT_COUNT) -quiet
 
@@ -196,6 +196,8 @@ ios: ios-project
 	@echo "✅  $(IOS_APP) ($(APP_VERSION) ($(GIT_COUNT)))"
 
 # Compiles for the phone without signing: proves the code builds before an Apple ID is set up.
+# Its own derived data, so an unsigned app never takes the place of the signed one ios-install sends.
+ios-check: IOS_DERIVED := .build/ios-check
 ios-check: ios-project
 	$(IOS_XCODEBUILD) CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 	@echo "✅  builds for iOS (unsigned)"
