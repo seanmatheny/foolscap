@@ -112,6 +112,23 @@ struct FoolscapApp: App {
                 Button(EditorCommand.codeBlock.title) { EditorCommand.codeBlock.perform() }.keyboardShortcut("c", modifiers: [.command, .option])
                 Button(EditorCommand.horizontalRule.title) { EditorCommand.horizontalRule.perform() }.keyboardShortcut("-", modifiers: [.command, .option])
                 Button(EditorCommand.markUpPicture.title) { EditorCommand.markUpPicture.perform() }.keyboardShortcut("a", modifiers: [.command, .shift])
+                Menu("Table") {
+                    Button(EditorCommand.insertTable.title) { EditorCommand.insertTable.perform() }.keyboardShortcut("t", modifiers: [.command, .control])
+                    Divider()
+                    Button(EditorCommand.tableRowAbove.title) { EditorCommand.tableRowAbove.perform() }.keyboardShortcut(.upArrow, modifiers: [.command, .control])
+                    Button(EditorCommand.tableRowBelow.title) { EditorCommand.tableRowBelow.perform() }.keyboardShortcut(.downArrow, modifiers: [.command, .control])
+                    Button(EditorCommand.tableColumnLeft.title) { EditorCommand.tableColumnLeft.perform() }.keyboardShortcut(.leftArrow, modifiers: [.command, .control])
+                    Button(EditorCommand.tableColumnRight.title) { EditorCommand.tableColumnRight.perform() }.keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+                    Divider()
+                    Button(EditorCommand.tableDeleteRow.title) { EditorCommand.tableDeleteRow.perform() }.keyboardShortcut(.delete, modifiers: [.command, .control])
+                    Button(EditorCommand.tableDeleteColumn.title) { EditorCommand.tableDeleteColumn.perform() }.keyboardShortcut(.delete, modifiers: [.command, .control, .shift])
+                    Divider()
+                    Button(EditorCommand.tableAlignLeft.title) { EditorCommand.tableAlignLeft.perform() }
+                    Button(EditorCommand.tableAlignCenter.title) { EditorCommand.tableAlignCenter.perform() }
+                    Button(EditorCommand.tableAlignRight.title) { EditorCommand.tableAlignRight.perform() }
+                    Divider()
+                    Button(EditorCommand.tableDelete.title) { EditorCommand.tableDelete.perform() }
+                }
                 Divider()
                 Button(EditorCommand.foldSection.title) { EditorCommand.foldSection.perform() }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
                 Button(EditorCommand.unfoldSection.title) { EditorCommand.unfoldSection.perform() }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])

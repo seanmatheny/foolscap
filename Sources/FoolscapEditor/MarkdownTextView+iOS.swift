@@ -45,6 +45,8 @@ public final class MarkdownTextView: UITextView {
     /// selection hook does not run on its own doing.
     private var settingSelection = false
     private var lastCaret = 0
+    /// The selection as it last stood: one that grows into a table is judged by where it began.
+    private var lastSelection = NSRange(location: 0, length: 0)
     /// The page's own drawing: ruling, backdrops, quote bars and fold controls go
     /// under the text (TextKit 2 draws it in subviews of its own, so a layer of
     /// ours below them is the only way under); the bullets go over it.
@@ -163,8 +165,19 @@ public final class MarkdownTextView: UITextView {
                 settingSelection = false
             }
             lastCaret = resting
+        } else {
+            // A selection keeps to one cell of a table, or takes the table whole.
+            let resting = restingSelection(selection, previous: lastSelection)
+            if resting != selection {
+                settingSelection = true
+                selectedRange = resting
+                settingSelection = false
+            }
         }
-        overlays.select(line: blockUnderCaret?.index)
+        lastSelection = selectedRange
+        overlays.selectionChanged()
+        let inTable = tableCellUnderCaret != nil
+        if accessory.inTable != inTable { accessory.inTable = inTable }
         invalidate(lines: styler.selectionChanged())
         scheduleTagListUpdate(open: false)
     }
@@ -190,7 +203,16 @@ public final class MarkdownTextView: UITextView {
     /// accepts the highlighted tag, else continues a list; a Tab indents one.
     func shouldChange(in range: NSRange, replacement text: String) -> Bool {
         if replacing { return true }
+        // The one net under every edit: inside a table, text changes only within a cell or by
+        // whole lines (`tableAllowsEdit`), so no key can cut a pipe.
+        if !tableAllowsEdit(range, replacement: text) { return false }
         let typing = range.length == 0 && range == selectedRange && markedTextRange == nil
+        if selectionIsInTable, markedTextRange == nil, accessory.tags.tags.isEmpty {
+            // Return goes down a row (a new one from the last), Tab across; a `|` is escaped.
+            if text == "\n" { revealCaretAfterReturn(); _ = tableReturn(); return false }
+            if text == "\t" { _ = tableTab(forward: true); return false }
+            if range == selectedRange, tableTyped(text) { return false }
+        }
         if text == "\n" {
             // A line made at the note's end is not laid out yet when the text view scrolls
             // for it: bring it into view a turn later.
@@ -279,6 +301,7 @@ public final class MarkdownTextView: UITextView {
     private func installAccessoryBar() {
         accessory.theme = palette.theme
         accessory.onCommand = { [weak self] command in self?.perform(command) }
+        accessory.onTableStep = { [weak self] forward in _ = self?.tableTab(forward: forward) }
         if features.contains(.attachments) { accessory.onPickPhoto = { [weak self] in self?.pickPhoto() } }
         accessory.onFind = { [weak self] in self?.findInteraction?.presentFindNavigator(showingReplace: false) }
         let host = UIHostingController(rootView: EditorAccessoryBar(model: accessory))
@@ -329,7 +352,9 @@ public final class MarkdownTextView: UITextView {
     /// the footer's room is a line under the text, the footer, and a line more.
     private func updateTopInset() {
         let top = palette.pitch * EditorMetrics.topLines + (headerAnchor == nil ? headerReservation : 0) + outerInsets.top
+        // A table whose last row is the note's last line has no paragraph spacing to stand in.
         let bottom = (footerReservation > 0 ? palette.pitch * 2 + footerReservation : palette.pitch) + outerInsets.bottom
+            + overlays.trailingTableRoom
         let insets = UIEdgeInsets(top: top, left: EditorMetrics.leftInset, bottom: bottom, right: EditorMetrics.rightInset)
         if textContainerInset != insets { textContainerInset = insets }
         let bars = UIEdgeInsets(top: outerInsets.top, left: 0, bottom: outerInsets.bottom, right: 0)
@@ -370,7 +395,7 @@ public final class MarkdownTextView: UITextView {
 
     /// Where the text ends, including the empty last line.
     var textBottom: CGFloat {
-        (textLayoutManager?.usageBoundsForTextContainer.maxY ?? 0) + textContainerInset.top
+        (textLayoutManager?.usageBoundsForTextContainer.maxY ?? 0) + textContainerInset.top + overlays.trailingTableRoom
     }
 
     private func positionFooter() {
@@ -439,6 +464,11 @@ public final class MarkdownTextView: UITextView {
             for md in lines { insertMarkdown(md, ownLine: true) }
             return
         }
+        // Into a cell: as one line, its pipes escaped (`insertMarkdown`).
+        if selectionIsInTable {
+            if let text = pb.string { insertMarkdown(text.trimmingCharacters(in: .newlines), ownLine: false) }
+            return
+        }
         if features.contains(.linkPreviews), let s = pb.string?.trimmingCharacters(in: .whitespacesAndNewlines),
            let url = URL(string: s), let scheme = url.scheme, ["http", "https"].contains(scheme), !s.contains(" ") {
             if selectedRange.length > 0 {
@@ -464,7 +494,10 @@ public final class MarkdownTextView: UITextView {
         defer { syncingOverlays = false }
         updateTopInset()
         let before = styler.overlayHeights
-        if overlays.sync(map: styler.blockMap) {
+        let room = overlays.trailingTableRoom
+        let synced = overlays.sync(map: styler.blockMap)
+        if overlays.trailingTableRoom != room { updateTopInset() }
+        if synced {
             // Lines moved: the selected block follows the caret, not its old line number.
             overlays.select(line: blockUnderCaret?.index)
             let heights = styler.overlayHeights
@@ -550,6 +583,21 @@ public final class MarkdownTextView: UITextView {
         let point = gesture.location(in: self)
         // A picture or card takes its own taps; one on the text moves the caret, which lets a selected picture go.
         if overlays.overlayView(at: point) != nil { return }
+        // A tap on a table puts the caret in the cell under the finger (the text view's own tap
+        // goes by `closestPosition`, which answers the same; this also fills out a short row).
+        if let place = overlays.tablePlace(at: point) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if let offset = place.offset, offset <= self.markdownText.length {
+                    if self.selectedRange != NSRange(location: offset, length: 0), self.selectedRange.length == 0 {
+                        self.markdownSelection = NSRange(location: offset, length: 0)
+                    }
+                } else if self.isEditable {
+                    self.placeCaret(inTableAt: place.first, row: place.row, column: place.column)
+                }
+            }
+            return
+        }
         let wasEditing = isFirstResponder
         let selection = selectedRange
         if let heading = foldControl(at: point) {
@@ -682,9 +730,46 @@ public final class MarkdownTextView: UITextView {
     @objc func toggleNumberedList(_ sender: Any?) { setPrefix(.numbered(1, ".")) }
     @objc func toggleTask(_ sender: Any?) { setPrefix(.task(bullet: "-", status: .notStarted)) }
     @objc func toggleQuote(_ sender: Any?) { setPrefix(.quote) }
-    @objc func toggleTaskDone(_ sender: Any?) { toggleTaskDoneLines() }
+    /// In a table this is a new row under the caret's (the Mac's ⌘↩); elsewhere it ticks the task.
+    @objc func toggleTaskDone(_ sender: Any?) { if !tableAddRow(above: false) { toggleTaskDoneLines() } }
     @objc func toggleCodeBlock(_ sender: Any?) { toggleCodeBlockLines() }
     @objc func insertHorizontalRule(_ sender: Any?) { insertMarkdown("---", ownLine: true) }
+
+    // MARK: Tables
+
+    /// The grid drawn over a table's lines (`OverlayController.syncTables`): above the page's
+    /// ruling, under the text view's own views, so the system's caret and selection show over it.
+    func addTableGrid(_ grid: TableGridView) { insertSubview(grid, aboveSubview: underlay) }
+
+    private func textOffset(_ position: UITextPosition) -> Int { offset(from: beginningOfDocument, to: position) }
+
+    /// In a table the caret stands in the grid's cell, not in the hidden line its character is
+    /// written on.
+    public override func caretRect(for position: UITextPosition) -> CGRect {
+        if let bar = overlays.gridCaretRect(for: textOffset(position)) { return bar }
+        return super.caretRect(for: position)
+    }
+
+    public override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
+        let start = textOffset(range.start), end = textOffset(range.end)
+        if end > start, let rects = overlays.gridSelectionRects(for: NSRange(location: start, length: end - start)), !rects.isEmpty {
+            return rects.enumerated().map { GridSelectionRect(rect: $1, first: $0 == 0, last: $0 == rects.count - 1) }
+        }
+        return super.selectionRects(for: range)
+    }
+
+    public override func firstRect(for range: UITextRange) -> CGRect {
+        if let bar = overlays.gridCaretRect(for: textOffset(range.start)) { return bar }
+        return super.firstRect(for: range)
+    }
+
+    /// A touch on a table means the place in the cell under it.
+    public override func closestPosition(to point: CGPoint) -> UITextPosition? {
+        if let offset = overlays.tablePlace(at: point)?.offset, let position = position(from: beginningOfDocument, offset: offset) {
+            return position
+        }
+        return super.closestPosition(to: point)
+    }
 
     // MARK: Drawing
 

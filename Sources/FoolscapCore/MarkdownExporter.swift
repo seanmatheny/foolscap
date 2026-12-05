@@ -23,6 +23,9 @@ public enum MarkdownExporter {
         .task.someday { color: #8a847a; }
         .tag { color: #9a3b2e; background: rgba(154,59,46,0.12); border-radius: 8px; padding: 0 0.4em; }
         hr { border: 0; border-top: 1px solid #d8d0c0; }
+        table { border-collapse: collapse; margin: 1em 0; }
+        th, td { border: 1px solid #d8d0c0; padding: 0.3em 0.7em; text-align: left; vertical-align: top; }
+        th { background: #f2ede2; }
         </style></head><body>
         \(walker.output)
         </body></html>
@@ -96,6 +99,31 @@ struct HTMLWalker: MarkupWalker {
         } else {
             output += "<li>\(body)</li>\n"
         }
+    }
+
+    /// A pipe table, each column aligned as its delimiter cell says.
+    mutating func visitTable(_ table: Table) {
+        let alignments = table.columnAlignments
+        func cells(_ cells: some Sequence<Table.Cell>, tag: String) -> String {
+            var out = "<tr>"
+            for (column, cell) in cells.enumerated() {
+                var inner = HTMLWalker()
+                for child in cell.children { inner.visit(child) }
+                var style = ""
+                if column < alignments.count, let alignment = alignments[column] {
+                    switch alignment {
+                    case .left: style = " style=\"text-align: left\""
+                    case .center: style = " style=\"text-align: center\""
+                    case .right: style = " style=\"text-align: right\""
+                    }
+                }
+                out += "<\(tag)\(style)>\(inner.output)</\(tag)>"
+            }
+            return out + "</tr>\n"
+        }
+        output += "<table>\n<thead>\n" + cells(table.head.cells, tag: "th") + "</thead>\n<tbody>\n"
+        for row in table.body.rows { output += cells(row.cells, tag: "td") }
+        output += "</tbody>\n</table>\n"
     }
 
     /// Wrap #tags in spans.

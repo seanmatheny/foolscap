@@ -127,6 +127,16 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
 
     func isHidden(line index: Int) -> Bool { hiddenLines.contains(index) }
 
+    /// The table whose grid stands over line `index` (`TableGridView`): its source lines are
+    /// styled away and the caret keeps to their cells. Nil inside a folded section, where the
+    /// table goes with the rest. This is the one test for "a table line": such lines are not in
+    /// `hiddenLines` (that set means a fold) and are not collapsed blocks (`isCollapsed`), so
+    /// nothing written for folds or pictures takes them for its own.
+    func gridTable(atLine index: Int) -> BlockMap.TableSpan? {
+        guard !hiddenLines.contains(index) else { return nil }
+        return blockMap.table(containing: index)
+    }
+
     /// True while the line's syntax is showing (the selection is on it).
     func isRevealed(line index: Int) -> Bool { activeLines.contains(index) }
 
@@ -279,6 +289,8 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             guard let first = map.line(at: r.location), let last = map.line(at: r.location + r.length) else { continue }
             for i in first.index...last.index {
                 let line = map.lines[i]
+                // A table's cells reveal their own syntax, in the grid (`cellString`).
+                guard map.table(containing: i) == nil else { continue }
                 let runs = Self.syntaxRuns(of: line)
                 guard !runs.isEmpty else { continue }
                 var shown: [NSRange] = []
@@ -343,8 +355,10 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             forcedRevealLine = nil
             changed.insert(forced)
         }
-        guard !changed.isEmpty else { return [] }
         activeLines = now
+        // A table's lines look the same wherever the caret is: its grid shows the selection.
+        changed = changed.filter { blockMap.table(containing: $0) == nil }
+        guard !changed.isEmpty else { return [] }
         restyle(lines: Array(changed))
         return changed
     }
@@ -381,6 +395,7 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             revealedSyntax = syntaxUnderSelection(newMap)
             let fenceNow = fenceLineCount(newMap)
             let touchesFence = touchesFenceLine(newMap, range: paragraphRange) || touchesFenceLine(blockMap, range: NSRange(location: paragraphRange.location, length: max(0, paragraphRange.length - delta)))
+            let tableRestyle = tableChange(from: blockMap, to: newMap, edited: paragraphRange)
             blockMap = newMap
             if let first = newMap.line(at: paragraphRange.location) {
                 let last = newMap.line(at: max(paragraphRange.location, paragraphRange.location + paragraphRange.length - 1))?.index ?? first.index
@@ -394,8 +409,10 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             let opened = openFolds(burying: editedRange, in: newMap)
             let restyle: NSRange
             if fenceNow != previousFenceLines || touchesFence || hiddenLines != hiddenBefore || opened != nil {
-                let from = min(paragraphRange.location, opened ?? paragraphRange.location)
+                let from = min(paragraphRange.location, opened ?? paragraphRange.location, tableRestyle?.location ?? paragraphRange.location)
                 restyle = NSRange(location: from, length: text.length - from)
+            } else if let tableRestyle {
+                restyle = NSUnionRange(paragraphRange, tableRestyle)
             } else {
                 restyle = paragraphRange
             }
@@ -431,6 +448,27 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         recomputeHidden()
         onFoldsChanged?(first)
         return map.lines[first].range.location
+    }
+
+    /// The lines to restyle because an edit made, ended, lengthened or shortened a table: a dash
+    /// taken from the delimiter turns every row back into text, a `|` line typed under a table
+    /// joins it, and none of those lines is the one edited. Nil when the tables by the edit are
+    /// the same lines as before.
+    private func tableChange(from old: BlockMap, to new: BlockMap, edited: NSRange) -> NSRange? {
+        guard !old.tables.isEmpty || !new.tables.isEmpty, let firstLine = new.line(at: edited.location) else { return nil }
+        let first = firstLine.index
+        let last = new.line(at: max(edited.location, edited.location + edited.length - 1))?.index ?? first
+        let shift = new.lines.count - old.lines.count
+        let oldLast = last - shift
+        // Where a line of the old map is now.
+        func moved(_ i: Int) -> Int { i < first ? i : i > oldLast ? i + shift : min(i, last) }
+        let before = old.tables.filter { $0.first <= oldLast + 1 && $0.last >= first - 1 }
+            .map { BlockMap.TableSpan(first: moved($0.first), last: moved($0.last)) }
+        let after = new.tables.filter { $0.first <= last + 1 && $0.last >= first - 1 }
+        guard before != after, let lo = (before + after).map(\.first).min(), let hi = (before + after).map(\.last).max() else { return nil }
+        let from = new.lines[min(max(0, lo), new.lines.count - 1)].range.location
+        let end = new.lines[min(max(0, hi), new.lines.count - 1)].range
+        return NSRange(location: from, length: min((storage?.length ?? 0), end.location + end.length + 1) - from)
     }
 
     private func fenceLineCount(_ map: BlockMap) -> Int {
@@ -556,6 +594,25 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             hidden[.backgroundColor] = PlatformColor.clear
             hidden[.strikethroughStyle] = 0
             hidden[.underlineStyle] = 0
+            storage.setAttributes(hidden, range: para)
+            return
+        }
+        // A table's lines are all styled away: its grid (`TableGridView`) is drawn over them. Each
+        // row's line is a hairline with the row's height reserved under it, as a picture's is, so
+        // a row's line sits at its row's top (scrolling to the caret, a click and a find all land
+        // on the right row); the delimiter line takes no room at all.
+        if let table = blockMap.table(containing: line.index) {
+            let delimiter = line.index == table.delimiter
+            let height = delimiter ? Self.hiddenLineHeight : 1
+            ps.minimumLineHeight = height
+            ps.maximumLineHeight = height
+            ps.paragraphSpacing = delimiter ? 0 : max(0, (overlayHeights[line.index] ?? p.pitch) - 1)
+            var hidden = p.hiddenAttributes
+            hidden[.paragraphStyle] = ps
+            hidden[.backgroundColor] = PlatformColor.clear
+            hidden[.strikethroughStyle] = 0
+            hidden[.underlineStyle] = 0
+            hidden[.link] = nil
             storage.setAttributes(hidden, range: para)
             return
         }
@@ -714,24 +771,74 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         // Inline spans.
         guard inlineRange.length > 0 else { return }
         let sub = text.substring(with: inlineRange)
-        let tokens = InlineTokenizer.tokenize(sub)
-        func sh(_ r: NSRange) -> NSRange { NSRange(location: inlineRange.location + r.location, length: r.length) }
-        for t in tokens {
-            switch t.kind {
-            case .bold: set([.font: p.bold], sh(t.content))
-            case .italic: set([.font: p.italic], sh(t.content))
-            case .boldItalic: set([.font: p.boldItalic], sh(t.content))
-            case .code: set([.font: p.mono, .backgroundColor: p.codeBackground], sh(t.content))
-            case .strikethrough: set([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: p.dimInk], sh(t.content))
-            case .highlight: set([.backgroundColor: p.marker], sh(t.content))
-            case .link(let url):
-                set([.foregroundColor: p.accent, .link: url], sh(t.content))
-            case .url(let url):
-                set([.foregroundColor: p.accent, .link: url], sh(t.range))
-            case .tag: set([.foregroundColor: p.accent, .backgroundColor: p.tagBackground], sh(t.range))
-            }
-            for s in t.syntax { set(syntaxAttrs(sh(s)), sh(s)) }
+        let shownInline = shown.map { NSRange(location: $0.location - inlineRange.location, length: $0.length) }
+        for (r, attrs) in Self.inlineAttributes(in: sub, palette: p, shown: shownInline) {
+            set(attrs, NSRange(location: inlineRange.location + r.location, length: r.length))
         }
+    }
+
+    /// The attributes the inline spans of `text` take (bold, code, links, tags…), in order, as
+    /// ranges within it. A span's delimiters are hidden unless their range is in `shown`, when
+    /// they show dimmed. The note's lines and a table's cells are both styled from this.
+    static func inlineAttributes(in text: String, palette p: EditorPalette, shown: [NSRange]) -> [(NSRange, [NSAttributedString.Key: Any])] {
+        var out: [(NSRange, [NSAttributedString.Key: Any])] = []
+        let dimmed: [NSAttributedString.Key: Any] = [.foregroundColor: p.dimInk]
+        for t in InlineTokenizer.tokenize(text) {
+            switch t.kind {
+            case .bold: out.append((t.content, [.font: p.bold]))
+            case .italic: out.append((t.content, [.font: p.italic]))
+            case .boldItalic: out.append((t.content, [.font: p.boldItalic]))
+            case .code: out.append((t.content, [.font: p.mono, .backgroundColor: p.codeBackground]))
+            case .strikethrough: out.append((t.content, [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: p.dimInk]))
+            case .highlight: out.append((t.content, [.backgroundColor: p.marker]))
+            case .link(let url): out.append((t.content, [.foregroundColor: p.accent, .link: url]))
+            case .url(let url): out.append((t.range, [.foregroundColor: p.accent, .link: url]))
+            case .tag: out.append((t.range, [.foregroundColor: p.accent, .backgroundColor: p.tagBackground]))
+            }
+            for s in t.syntax { out.append((s, shown.contains(where: { NSEqualRanges($0, s) }) ? dimmed : p.hiddenAttributes)) }
+        }
+        return out
+    }
+
+    /// The delimiters of the spans of `text` that a selection within it touches: a caret strictly
+    /// inside a span, or a selection crossing it (the rule `syntaxUnderSelection` keeps for lines).
+    static func shownSyntax(in text: String, selection: NSRange?) -> [NSRange] {
+        guard let r = selection else { return [] }
+        var shown: [NSRange] = []
+        for t in InlineTokenizer.tokenize(text) where !t.syntax.isEmpty {
+            let touched = r.length == 0 ? r.location > t.range.location && r.location < t.range.location + t.range.length
+                : NSIntersectionRange(r, t.range).length > 0
+            if touched { shown += t.syntax }
+        }
+        return shown
+    }
+
+    /// One table cell as the grid draws it: the cell's own characters, one for one, so an offset
+    /// in the string is an offset in the note, styled as the same text would be on a line of its
+    /// own. Spans show their delimiters only under `selection` (the note's selection, within the
+    /// cell); the backslash of a `\|` is hidden.
+    func cellString(_ text: String, header: Bool, alignment: NSTextAlignment, selection: NSRange?) -> NSAttributedString {
+        let p = palette
+        let ps = NSMutableParagraphStyle()
+        ps.minimumLineHeight = p.pitch
+        ps.maximumLineHeight = p.pitch
+        ps.alignment = alignment
+        let out = NSMutableAttributedString(string: text, attributes: [.font: header ? p.bold : p.body, .foregroundColor: p.ink, .paragraphStyle: ps])
+        for (r, attrs) in Self.inlineAttributes(in: text, palette: p, shown: Self.shownSyntax(in: text, selection: selection)) {
+            var attrs = attrs
+            // A link is drawn as one; a click in a cell places the caret (the grid takes no clicks for it).
+            attrs[.link] = nil
+            if !attrs.isEmpty { out.addAttributes(attrs, range: r) }
+        }
+        let ns = text as NSString
+        var search = NSRange(location: 0, length: ns.length)
+        while search.length > 1 {
+            let found = ns.range(of: "\\|", range: search)
+            guard found.location != NSNotFound else { break }
+            out.addAttributes(p.hiddenAttributes, range: NSRange(location: found.location, length: 1))
+            search = NSRange(location: found.location + 2, length: ns.length - found.location - 2)
+        }
+        return out
     }
 }
 

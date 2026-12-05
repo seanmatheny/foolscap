@@ -171,9 +171,13 @@ public enum NoteExporter {
         textView.textContainer?.size = NSSize(width: pageWidth, height: CGFloat.greatestFiniteMagnitude)
         // Never touch `layoutManager` here: reading it downgrades the view to TextKit 1.
         guard let tlm = textView.textLayoutManager else { throw CocoaError(.fileWriteUnknown) }
+        // Tables reserve their rows' room through the overlays, which otherwise settle a turn later.
+        textView.prepareForPrinting()
         tlm.ensureLayout(for: tlm.documentRange)
         let used = tlm.usageBoundsForTextContainer
-        textView.frame.size.height = max(used.maxY + 20, 10)
+        // The view's own height counts too: it has grown for a table that ends the note,
+        // whose last row is room after the text, not text.
+        textView.frame.size.height = max(used.maxY + 20, textView.frame.height, 10)
         let info = NSPrintInfo()
         info.paperSize = NSSize(width: 612, height: 792)
         info.topMargin = 54; info.bottomMargin = 54; info.leftMargin = 54; info.rightMargin = 54

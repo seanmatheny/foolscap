@@ -156,6 +156,8 @@ public final class MarkdownTextView: NSTextView {
     /// is told to leave them alone.
     public func isCode(_ range: NSRange) -> Bool {
         if let line = styler.blockMap.line(at: range.location) {
+            // A table's lines are hidden under its grid: a mark there would show as a speck.
+            if styler.gridTable(atLine: line.index) != nil { return true }
             switch line.kind {
             case .fenceOpen, .fenceInside, .fenceClose: return true
             default: break
@@ -164,6 +166,14 @@ public final class MarkdownTextView: NSTextView {
         guard let storage = textStorage, range.location < storage.length else { return false }
         let bg = storage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) as? NSColor
         return bg == palette.codeBackground
+    }
+
+    /// The checker's results are dropped for code and tables by the delegate, but a word
+    /// typed into a cell is marked as the caret leaves it without passing that way, and
+    /// its dot showed as a red speck at the row's edge: no mark is ever set on a table's line.
+    public override func setSpellingState(_ value: Int, range charRange: NSRange) {
+        if value != 0, let line = styler.blockMap.line(at: charRange.location), styler.gridTable(atLine: line.index) != nil { return }
+        super.setSpellingState(value, range: charRange)
     }
 
     /// Plain-text views only declare text as pasteable, which disables the
@@ -175,25 +185,101 @@ public final class MarkdownTextView: NSTextView {
     // MARK: Active line (markdown syntax is revealed only where the caret is)
 
     private var lastCaret = 0
+    /// The selection as it last stood: a selection that grows into a table is judged by where it began.
+    private var lastSelection = NSRange(location: 0, length: 0)
 
     /// Set once `init` is through: the selection hook may run from AppKit's own setup before then.
     private var ready = false
 
     public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         var ranges = ranges
-        // A caret never lands inside a folded section and rests on a picture or card line
-        // only at its end, where the block shows selected (`restingCaret`).
+        // A caret never lands inside a folded section, rests on a picture or card line only at
+        // its end, where the block shows selected, and in a table only inside a cell
+        // (`restingCaret`); a selection keeps to one cell or takes the table whole.
         if ranges.count == 1, ranges[0].rangeValue.length == 0 {
             let caret = ranges[0].rangeValue.location
             let resting = restingCaret(caret, lastCaret: lastCaret)
             if resting != caret { ranges = [NSValue(range: NSRange(location: resting, length: 0))] }
+        } else if ready, ranges.count == 1 {
+            let asked = ranges[0].rangeValue
+            let resting = restingSelection(asked, previous: lastSelection)
+            if resting != asked { ranges = [NSValue(range: resting)] }
         }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-        if ranges.count == 1, ranges[0].rangeValue.length == 0 { lastCaret = ranges[0].rangeValue.location }
-        if ready { overlays.select(line: blockUnderCaret?.index) }
+        if ranges.count == 1 {
+            lastSelection = ranges[0].rangeValue
+            if lastSelection.length == 0 { lastCaret = lastSelection.location }
+        }
+        if ready {
+            overlays.selectionChanged()
+            // In a table the caret is the grid's to draw: the text view's own would be a speck
+            // in the row's hairline.
+            let caret: NSColor = selectionIsInTable ? .clear : palette.ink
+            if insertionPointColor != caret { insertionPointColor = caret }
+            if selectionIsInTable { scheduleTableCaretReveal() }
+        }
         invalidate(lines: styler.selectionChanged())
         scheduleTagListUpdate(open: false)
     }
+
+    private var tableRevealScheduled = false
+
+    /// Bring a caret in a table into view. The text view scrolls to the caret's line itself,
+    /// but that line is the hairline at the top of the row: in a row of wrapped cells the caret
+    /// may be several lines under it.
+    private func scheduleTableCaretReveal() {
+        guard !tableRevealScheduled else { return }
+        tableRevealScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.tableRevealScheduled = false
+            let selection = self.selectedRange()
+            guard self.window != nil, selection.length == 0 else { return }
+            self.layoutSubtreeIfNeeded()
+            guard let bar = self.overlays.gridCaretRect(for: selection.location) else { return }
+            self.scrollToVisible(bar.insetBy(dx: 0, dy: -self.palette.pitch / 2))
+        }
+    }
+
+    // MARK: Tables
+
+    /// The grid drawn over a table's lines (`OverlayController.syncTables`).
+    func addTableGrid(_ grid: TableGridView) { addSubview(grid) }
+
+    /// The one net under every edit: inside a table, text changes only within a cell or by
+    /// whole lines (`tableAllowsEdit`), so no key, drop or service can cut a pipe. Undo and
+    /// redo put back what was there and pass.
+    public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if ready, let replacementStrings, replacementStrings.count == affectedRanges.count,
+           undoManager?.isUndoing != true, undoManager?.isRedoing != true {
+            for (range, text) in zip(affectedRanges, replacementStrings) where !tableAllowsEdit(range.rangeValue, replacement: text) {
+                return false
+            }
+        }
+        return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+    }
+
+    /// Where a character is on the screen, for the tag list and the input methods' windows: in
+    /// a table that is the grid's cell, not the hidden line the character is written on.
+    public override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        if ready, let window, let bar = overlays.gridCaretRect(for: range.location) {
+            actualRange?.pointee = range
+            return window.convertToScreen(convert(bar, to: nil))
+        }
+        return super.firstRect(forCharacterRange: range, actualRange: actualRange)
+    }
+
+    /// Lay the overlays out now rather than a turn later: a view made only to be printed (the
+    /// PDF export) is drawn before the run loop turns, and its tables would have no rows' room.
+    public func prepareForPrinting() {
+        keepsInsets = true
+        overlaysChanged()
+        if let tlm = textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
+        overlays.reposition()
+    }
+
+    /// Set for a view that is only printed: the insets its maker chose stay as they are.
+    private var keepsInsets = false
 
     // MARK: Tag completion
 
@@ -278,7 +364,15 @@ public final class MarkdownTextView: NSTextView {
 
     public override func resignFirstResponder() -> Bool {
         hideTagList()
-        return super.resignFirstResponder()
+        let resigned = super.resignFirstResponder()
+        if resigned, ready { overlays.focusChanged() }
+        return resigned
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became, ready { overlays.focusChanged() }
+        return became
     }
 
     /// Set by the editor wrapper: the view takes the keys whenever it enters a window
@@ -306,12 +400,14 @@ public final class MarkdownTextView: NSTextView {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         if let clip = enclosingScrollView?.contentView {
             // Scrolling carries the tag away from the list: follow it (or close when it leaves).
             NotificationCenter.default.addObserver(self, selector: #selector(tagListContextMoved), name: NSView.boundsDidChangeNotification, object: clip)
         }
         if let window {
             NotificationCenter.default.addObserver(self, selector: #selector(tagListContextLost), name: NSWindow.didResignKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: window)
         }
         if window != nil, claimsFocusWhenShown {
             // After the pass that attached the view, not inside it: the responder change
@@ -321,7 +417,11 @@ public final class MarkdownTextView: NSTextView {
     }
 
     @objc private func tagListContextMoved() { if tagPopup.isVisible { updateTagList(open: false) } }
-    @objc private func tagListContextLost() { hideTagList() }
+    @objc private func tagListContextLost() {
+        hideTagList()
+        overlays.focusChanged()
+    }
+    @objc private func windowBecameKey() { overlays.focusChanged() }
 
     // MARK: Overlays
 
@@ -367,6 +467,7 @@ public final class MarkdownTextView: NSTextView {
 
     /// Without a heading to sit under, the header takes whole lines above the text.
     private func updateTopInset() {
+        guard !keepsInsets else { return }
         let top = palette.pitch * EditorMetrics.topLines + (headerAnchor == nil ? headerReservation : 0)
         if textContainerInset.height != top {
             textContainerInset = NSSize(width: EditorMetrics.leftInset, height: top)
@@ -414,13 +515,15 @@ public final class MarkdownTextView: NSTextView {
 
     /// Where the text ends, including the empty last line.
     var textBottom: CGFloat {
-        (textLayoutManager?.usageBoundsForTextContainer.maxY ?? 0) + textContainerInset.height
+        (textLayoutManager?.usageBoundsForTextContainer.maxY ?? 0) + textContainerInset.height + overlays.trailingTableRoom
     }
 
-    /// Tall enough for the page, and for the footer a line under the text.
+    /// Tall enough for the page, for the footer a line under the text, and for a table whose
+    /// last row is the note's last line.
     func updateMinSize() {
         var needed = visibleHeight
         if footerReservation > 0 { needed = max(needed, textBottom + palette.pitch + footerReservation + palette.pitch) }
+        if overlays.trailingTableRoom > 0 { needed = max(needed, textBottom + palette.pitch) }
         if minSize.height != needed {
             minSize = NSSize(width: 0, height: needed)
             sizeToFit()
@@ -531,6 +634,12 @@ public final class MarkdownTextView: NSTextView {
         let pb = NSPasteboard.general
         stepOffBlock()
         if pasteImage(from: pb) { return }
+        // Into a cell: as one line, its pipes escaped (`insertMarkdown`); a web address is not
+        // given a line of its own there.
+        if selectionIsInTable {
+            if let text = pb.string(forType: .string) { insertMarkdown(text.trimmingCharacters(in: .newlines), ownLine: false) }
+            return
+        }
         // A bare web address becomes a link or a card's line only where the editor shows
         // link cards; elsewhere (the Secrets editor) it is pasted where the caret is.
         if features.contains(.linkPreviews), let s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),

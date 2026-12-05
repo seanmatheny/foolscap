@@ -163,6 +163,26 @@ public struct MarkdownEditor: UIViewRepresentable {
 
         /// The edit menu on a `<url>` line leads with Show as Card, the way back from Show as Text.
         public func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            // In a table's cell the menu ends with the table's own commands.
+            if let view = textView as? MarkdownTextView, view.isEditable, let cell = view.tableCellUnderCaret {
+                func action(_ command: EditorCommand, _ symbol: String, destructive: Bool = false) -> UIAction {
+                    UIAction(title: command.title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : []) { [weak view] _ in
+                        view?.perform(command)
+                    }
+                }
+                var rows = [action(.tableRowBelow, "rectangle.badge.plus")]
+                if cell.row > 0 { rows.insert(action(.tableRowAbove, "rectangle.badge.plus"), at: 0) }
+                let columns = [action(.tableColumnLeft, "rectangle.split.3x1"), action(.tableColumnRight, "rectangle.split.3x1")]
+                let align = [action(.tableAlignLeft, "text.alignleft"), action(.tableAlignCenter, "text.aligncenter"),
+                             action(.tableAlignRight, "text.alignright")]
+                var remove = [action(.tableDeleteColumn, "rectangle.split.3x1.slash", destructive: true), action(.tableDelete, "trash", destructive: true)]
+                if cell.row > 0 { remove.insert(action(.tableDeleteRow, "rectangle.badge.minus", destructive: true), at: 0) }
+                let table = UIMenu(title: "Table", image: UIImage(systemName: "tablecells"), children: [
+                    UIMenu(options: .displayInline, children: rows), UIMenu(options: .displayInline, children: columns),
+                    UIMenu(options: .displayInline, children: align), UIMenu(options: .displayInline, children: remove),
+                ])
+                return UIMenu(children: suggestedActions + [table])
+            }
             guard let view = textView as? MarkdownTextView, view.features.contains(.linkPreviews),
                   let line = view.styler.blockMap.line(at: range.location), LinkLine.autolink(line.text) != nil else { return nil }
             let index = line.index

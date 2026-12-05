@@ -140,6 +140,7 @@ final class OverlayController {
             overlays[key] = nil
             changed = true
         }
+        if syncTables(map: map, heights: &heights) { changed = true }
         // The header's space follows the opening heading, as a picture's follows its line.
         if let anchor = textView.headerAnchor, textView.headerReservation > 0 {
             heights[anchor] = (heights[anchor] ?? textView.palette.pitch) + textView.headerReservation
@@ -531,7 +532,158 @@ final class OverlayController {
             // Directly under the text line, inside the paragraph spacing reserved for it.
             overlay.view.frame = CGRect(x: textLeft, y: bottom + 4, width: size.width, height: size.height)
         }
+        if repositionTables(width: width) { stale = true }
         return stale
+    }
+
+    // MARK: Tables
+
+    /// The grids drawn over the note's tables, in the note's order. A table's source lines are
+    /// styled away (`MarkdownStyler.gridTable`): each row's line is a hairline whose paragraph
+    /// spacing is that row's height, so the grid's rows lie where their lines are and the text
+    /// after the table keeps to the ruling.
+    private(set) var grids: [TableGridView] = []
+    /// What a table whose last row is the note's very last line needs under the text: the
+    /// note's last paragraph gets no spacing for the row to stand in.
+    private(set) var trailingTableRoom: CGFloat = 0
+    private var selectionWasInTable = false
+
+    /// Lay every table out again (cells that did not change keep their layout) and reserve
+    /// each row's height on its line. True when a grid came or went.
+    private func syncTables(map: BlockMap, heights: inout [Int: CGFloat]) -> Bool {
+        trailingTableRoom = 0
+        guard !map.tables.isEmpty || !grids.isEmpty else { return false }
+        var changed = false
+        var kept: [TableGridView] = []
+        let width = availableWidth()
+        let selection = textView.markdownSelection
+        for span in map.tables where textView.styler.gridTable(atLine: span.first) != nil {
+            let source = TableSource(span, in: map)
+            guard !source.rows.isEmpty else { continue }
+            let old = kept.count < grids.count ? grids[kept.count] : nil
+            let layout = TableLayout(source: source, width: width, styler: textView.styler, selection: selection, reusing: old?.layout)
+            if let old {
+                old.layout = layout
+                kept.append(old)
+            } else {
+                let grid = TableGridView(textView: textView, layout: layout)
+                textView.addTableGrid(grid)
+                kept.append(grid)
+                changed = true
+            }
+            for (r, row) in source.rows.enumerated() { heights[row.line] = layout.rowHeight(r) }
+            if span.last == map.lines.count - 1 { trailingTableRoom = max(0, layout.rowHeight(layout.rowCount - 1) - 1) }
+        }
+        for gone in grids.dropFirst(kept.count) {
+            gone.removeFromSuperview()
+            changed = true
+        }
+        grids = kept
+        return changed
+    }
+
+    /// Put each grid over its lines: its top rule a rule's depth above the header's line, where
+    /// the page's own ruling runs, so the grid's rules and the page's are the same lines. True
+    /// when a table was laid out for another width.
+    private func repositionTables(width: CGFloat) -> Bool {
+        guard !grids.isEmpty else { return false }
+        let map = textView.styler.blockMap
+        let palette = textView.palette
+        let lift = palette.pitch - PageRuling.ruleOffset(palette)
+        var stale = false
+        for grid in grids {
+            let span = grid.layout.source.span
+            guard span.first < map.lines.count, let top = textView.lineTop(for: map.lines[span.first].range) else {
+                grid.isHidden = true; continue
+            }
+            grid.isHidden = false
+            if grid.layout.width != width { stale = true }
+            grid.place(tableOrigin: CGPoint(x: textLeft, y: ((top - lift) * 2).rounded() / 2))
+        }
+        return stale
+    }
+
+    /// The selection moved. The block under the caret shows selected; a table the selection is
+    /// in, or has just left, is laid out again (a cell shows its markup only under the caret)
+    /// and draws the caret and the selection, which the text view cannot show in hidden lines.
+    func selectionChanged() {
+        select(line: textView.blockUnderCaret?.index)
+        guard !grids.isEmpty else { selectionWasInTable = false; return }
+        if textView.styler.isProcessingEdit {
+            // Mid-edit the tables are about to be laid out anyway; look again once it is through.
+            DispatchQueue.main.async { [weak self] in self?.selectionChanged() }
+            return
+        }
+        let selection = textView.markdownSelection
+        let inTable = grids.contains { selection.location <= $0.layout.source.end && selection.upperBound >= $0.layout.source.start }
+        if inTable || selectionWasInTable {
+            textView.refreshOverlays()
+            for grid in grids { grid.selectionChanged() }
+        }
+        selectionWasInTable = inTable
+    }
+
+    /// The keys came to the note or left it: the grids' carets follow.
+    func focusChanged() {
+        for grid in grids { grid.selectionChanged() }
+    }
+
+    private func grid(for span: BlockMap.TableSpan) -> TableGridView? {
+        grids.first { $0.layout.source.span == span }
+    }
+
+    /// Up or down a line from a caret in a table, by the grid; nil when that leaves the table.
+    func tableOffset(from offset: Int, movingBy delta: Int, table span: BlockMap.TableSpan) -> Int? {
+        grid(for: span)?.layout.offset(from: offset, movingBy: delta)
+    }
+
+    /// Where a caret coming onto a table from the line above (`fromTop`) or below lands: in
+    /// the first or last row, under the place on the page it left.
+    func tableEntry(table span: BlockMap.TableSpan, fromTop: Bool, leaving offset: Int) -> Int? {
+        guard let grid = grid(for: span) else { return nil }
+        let layout = grid.layout
+        return layout.entry(row: fromTop ? 0 : layout.rowCount - 1, x: caretX(at: offset) - grid.tableOrigin.x, fromTop: fromTop)
+    }
+
+    /// How far across the page a caret at `offset` in the note's ordinary text stands.
+    private func caretX(at offset: Int) -> CGFloat {
+        let text = textView.markdownText
+        if offset < text.length, text.character(at: offset) != 0x0A,
+           let rect = textView.characterRect(for: NSRange(location: offset, length: 1)) { return rect.minX }
+        if offset > 0, offset <= text.length, text.character(at: offset - 1) != 0x0A,
+           let rect = textView.characterRect(for: NSRange(location: offset - 1, length: 1)) { return rect.maxX }
+        return textLeft
+    }
+
+    /// The caret's bar on the page (the text view's coordinates) for a place in a table's cell;
+    /// nil for a place that is in no cell.
+    func gridCaretRect(for offset: Int) -> CGRect? {
+        for grid in grids where !grid.isHidden {
+            if let bar = grid.layout.caretBar(for: offset, palette: textView.palette) {
+                return bar.offsetBy(dx: grid.tableOrigin.x, dy: grid.tableOrigin.y)
+            }
+        }
+        return nil
+    }
+
+    /// The rectangles on the page a selection inside one cell covers; nil when it is not one.
+    func gridSelectionRects(for range: NSRange) -> [CGRect]? {
+        for grid in grids where !grid.isHidden {
+            guard grid.layout.source.position(of: range.location) != nil else { continue }
+            return grid.layout.selectionRects(for: range).map { $0.offsetBy(dx: grid.tableOrigin.x, dy: grid.tableOrigin.y) }
+        }
+        return nil
+    }
+
+    /// The table under a point of the page and the cell there, with the place in the note a
+    /// caret put at the point would take (nil for a cell the row has not got yet).
+    func tablePlace(at point: CGPoint) -> (first: Int, row: Int, column: Int, offset: Int?)? {
+        for grid in grids where !grid.isHidden {
+            let local = CGPoint(x: point.x - grid.tableOrigin.x, y: point.y - grid.tableOrigin.y)
+            guard let cell = grid.layout.cell(at: local) else { continue }
+            return (grid.layout.source.span.first, cell.row, cell.column, grid.layout.offset(at: local, row: cell.row, column: cell.column))
+        }
+        return nil
     }
 
     // MARK: Moving a picture to another line

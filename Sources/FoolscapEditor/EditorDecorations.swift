@@ -89,6 +89,19 @@ extension DecorationGeometry {
         return bottom
     }
 
+    /// Top of the first text line of the paragraph at `range`: where a table's row, which hangs
+    /// in the paragraph spacing under its collapsed line, begins.
+    func lineTop(for range: NSRange) -> CGFloat? {
+        guard let tlm = textLayoutManager, let cm = tlm.textContentManager,
+              let start = cm.location(tlm.documentRange.location, offsetBy: range.location) else { return nil }
+        var top: CGFloat?
+        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            top = fragment.layoutFragmentFrame.minY + (fragment.textLineFragments.first?.typographicBounds.minY ?? 0) + textOrigin.y
+            return false
+        }
+        return top
+    }
+
     /// Frames (in view coordinates) of the layout fragments covering a character range.
     func fragmentRect(for range: NSRange) -> CGRect? {
         guard let tlm = textLayoutManager, let cm = tlm.textContentManager else { return nil }

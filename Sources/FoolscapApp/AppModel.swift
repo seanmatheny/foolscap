@@ -238,13 +238,22 @@ final class AppModel: AppModelCore {
             // ⇧⌘A key event posted here does not reach the menu) {wait} (a second's pause)
             // {cmd-n} (⌘N: the Tasks or Jira tab's new-task field takes the caret) {cmd-return}
             // (⌘Return: an add field or the quick-task panel files its task into Today);
-            // \n is Return.
-            let named: [String: (chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = [
+            // {backtab} (⇧Tab); the table commands, sent as commands like {markup}: {table}
+            // (Insert Table) {rowabove} {rowbelow} {colleft} {colright} {delrow} {delcol}
+            // {alignleft} {aligncenter} {alignright} {deltable}, and {taskdone} (Format ▸ Mark
+            // Task Done, which in a table is ⌘Return's new row); \n is Return.
+            let commands: [String: EditorCommand] = [
+                "markup": .markUpPicture, "table": .insertTable, "rowabove": .tableRowAbove, "rowbelow": .tableRowBelow,
+                "colleft": .tableColumnLeft, "colright": .tableColumnRight, "delrow": .tableDeleteRow, "delcol": .tableDeleteColumn,
+                "alignleft": .tableAlignLeft, "aligncenter": .tableAlignCenter, "alignright": .tableAlignRight,
+                "deltable": .tableDelete, "taskdone": .toggleTaskDone]
+            var named: [String: (chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = [
                 "up": ("\u{F700}", 126, []), "down": ("\u{F701}", 125, []), "left": ("\u{F702}", 123, []),
                 "right": ("\u{F703}", 124, []), "tab": ("\t", 48, []), "esc": ("\u{1B}", 53, []), "paste": ("v", 9, .command),
                 "cmd-n": ("n", 45, .command), "cmd-return": ("\r", 36, .command),
                 "fold": ("\u{F702}", 123, [.command, .option]), "unfold": ("\u{F703}", 124, [.command, .option]),
-                "markup": ("{markup}", 0, []), "wait": ("", 0, [])]
+                "backtab": ("\u{19}", 48, .shift), "wait": ("", 0, [])]
+            for name in commands.keys { named[name] = ("{\(name)}", 0, []) }
             var keys: [(chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = []
             var rest = Substring(raw.replacingOccurrences(of: "\\n", with: "\n"))
             while let ch = rest.first {
@@ -275,11 +284,10 @@ final class AppModel: AppModelCore {
                     for key in keys {
                         Thread.sleep(forTimeInterval: 0.15)
                         if key.chars.isEmpty { Thread.sleep(forTimeInterval: 1); continue }
-                        if key.chars == "{markup}" {
+                        if key.chars.count > 2, key.chars.hasPrefix("{"), key.chars.hasSuffix("}"),
+                           let command = commands[String(key.chars.dropFirst().dropLast())] {
                             DispatchQueue.main.async {
-                                if let window = NSApp.window(withWindowNumber: windowNumber) {
-                                    EditorCommand.markUpPicture.perform(in: window)
-                                }
+                                if let window = NSApp.window(withWindowNumber: windowNumber) { command.perform(in: window) }
                             }
                             continue
                         }

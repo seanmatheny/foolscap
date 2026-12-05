@@ -31,8 +31,53 @@ public struct ScannedLine: Equatable, Sendable {
 /// for tasks.
 public struct BlockMap: Sendable {
     public private(set) var lines: [ScannedLine]
+    /// The pipe tables among the lines, in order. A table's lines stay `.plain`: the span is all
+    /// that marks them, so nothing that switches over `BlockKind` had to learn about tables.
+    public private(set) var tables: [TableSpan]
 
-    public init(lines: [ScannedLine]) { self.lines = lines }
+    public init(lines: [ScannedLine]) {
+        self.lines = lines
+        tables = Self.tables(in: lines)
+    }
+
+    /// The lines of one table: the header at `first`, the delimiter under it, then the body.
+    public struct TableSpan: Equatable, Sendable {
+        public var first: Int
+        public var last: Int
+        public init(first: Int, last: Int) { self.first = first; self.last = last }
+        public var delimiter: Int { first + 1 }
+        public var lines: ClosedRange<Int> { first...last }
+        public func contains(_ line: Int) -> Bool { line >= first && line <= last }
+    }
+
+    /// A table is a plain line with a pipe, a delimiter line under it with as many cells, and the
+    /// plain lines with a pipe that follow. Anything else ends it: a blank line, a heading, a list.
+    private static func tables(in lines: [ScannedLine]) -> [TableSpan] {
+        var out: [TableSpan] = []
+        var i = 0
+        while i + 1 < lines.count {
+            guard lines[i].kind == .plain, lines[i + 1].kind == .plain, lines[i].text.utf16.contains(0x7C),
+                  let alignments = MarkdownTable.alignments(inDelimiter: lines[i + 1].text),
+                  MarkdownTable.cells(in: lines[i].text).count == alignments.count else { i += 1; continue }
+            var last = i + 1
+            while last + 1 < lines.count, lines[last + 1].kind == .plain, MarkdownTable.hasPipe(lines[last + 1].text) { last += 1 }
+            out.append(TableSpan(first: i, last: last))
+            i = last + 1
+        }
+        return out
+    }
+
+    /// The table line `line` belongs to.
+    public func table(containing line: Int) -> TableSpan? {
+        var lo = 0, hi = tables.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if line < tables[mid].first { hi = mid - 1 }
+            else if line > tables[mid].last { lo = mid + 1 }
+            else { return tables[mid] }
+        }
+        return nil
+    }
 
     private static let imageRegex = try! NSRegularExpression(pattern: #"^\s*!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$"#)
     // A bare address alone on its line; `<https://…>` is the same link shown as text (an autolink).

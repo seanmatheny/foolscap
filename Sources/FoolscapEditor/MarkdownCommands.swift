@@ -131,6 +131,8 @@ public enum EditorCommand: CaseIterable, Sendable {
     case bulletList, numberedList, task, toggleTaskDone, quote, codeBlock, horizontalRule
     case foldSection, unfoldSection, foldAll, unfoldAll
     case markUpPicture
+    case insertTable, tableRowAbove, tableRowBelow, tableColumnLeft, tableColumnRight, tableDeleteRow, tableDeleteColumn
+    case tableAlignLeft, tableAlignCenter, tableAlignRight, tableDelete
 
     var selector: Selector {
         switch self {
@@ -158,6 +160,17 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .foldAll: return #selector(MarkdownTextView.foldAllSections(_:))
         case .unfoldAll: return #selector(MarkdownTextView.unfoldAllSections(_:))
         case .markUpPicture: return #selector(MarkdownTextView.markUpPicture(_:))
+        case .insertTable: return #selector(MarkdownTextView.insertTable(_:))
+        case .tableRowAbove: return #selector(MarkdownTextView.addTableRowAbove(_:))
+        case .tableRowBelow: return #selector(MarkdownTextView.addTableRowBelow(_:))
+        case .tableColumnLeft: return #selector(MarkdownTextView.addTableColumnLeft(_:))
+        case .tableColumnRight: return #selector(MarkdownTextView.addTableColumnRight(_:))
+        case .tableDeleteRow: return #selector(MarkdownTextView.deleteTableRow(_:))
+        case .tableDeleteColumn: return #selector(MarkdownTextView.deleteTableColumn(_:))
+        case .tableAlignLeft: return #selector(MarkdownTextView.alignTableColumnLeft(_:))
+        case .tableAlignCenter: return #selector(MarkdownTextView.alignTableColumnCenter(_:))
+        case .tableAlignRight: return #selector(MarkdownTextView.alignTableColumnRight(_:))
+        case .tableDelete: return #selector(MarkdownTextView.deleteTable(_:))
         }
     }
 
@@ -188,6 +201,17 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .foldAll: return "Fold All Sections"
         case .unfoldAll: return "Unfold All Sections"
         case .markUpPicture: return "Mark Up Picture"
+        case .insertTable: return "Insert Table"
+        case .tableRowAbove: return "Add Row Above"
+        case .tableRowBelow: return "Add Row Below"
+        case .tableColumnLeft: return "Add Column Left"
+        case .tableColumnRight: return "Add Column Right"
+        case .tableDeleteRow: return "Delete Row"
+        case .tableDeleteColumn: return "Delete Column"
+        case .tableAlignLeft: return "Align Column Left"
+        case .tableAlignCenter: return "Align Column Centre"
+        case .tableAlignRight: return "Align Column Right"
+        case .tableDelete: return "Delete Table"
         }
     }
 
@@ -246,7 +270,10 @@ extension MarkdownEditing {
         return Array(map.lines[first.index...end])
     }
 
+    /// A line the line commands leave alone: code, and a table's lines (a row made a heading or
+    /// a list item would be no row).
     private func isCodeLine(_ line: ScannedLine) -> Bool {
+        if styler.gridTable(atLine: line.index) != nil { return true }
         switch line.kind { case .fenceOpen, .fenceInside, .fenceClose: return true; default: return false }
     }
 
@@ -256,6 +283,9 @@ extension MarkdownEditing {
     /// marker (numbers count on); on an empty item it ends the list instead, or
     /// steps a nested item out a level. False when a plain newline is wanted.
     func returnPressed() -> Bool {
+        // In a table: the cell below, or a new row (`tableReturn`); after a header just typed,
+        // the table itself.
+        if tableReturn() || tableFromTypedHeader() { return true }
         let caret = markdownSelection
         guard caret.length == 0, let line = styler.blockMap.line(at: caret.location) else { return false }
         // Return at the end of a folded heading opens an empty line under it on the page, which
@@ -401,6 +431,8 @@ extension MarkdownEditing {
             if first > 0 { return lines[first].range.location - 1 }
             return min(markdownText.length, runEnd + 1)
         }
+        // On a table's line: only inside a cell.
+        if let table = styler.gridTable(atLine: line.index) { return tableRestingCaret(caret, lastCaret: lastCaret, table: table) }
         let end = line.range.location + line.range.length
         guard styler.isCollapsed(line: line.index), caret != end else { return caret }
         // Onto the block from above or below: its end. From its end, stepping back: the line above.
@@ -878,6 +910,8 @@ extension MarkdownEditing {
             switch lines[gap - 1].kind { case .fenceOpen, .fenceInside: return false; default: break }
         }
         if gap < lines.count, styler.isHidden(line: gap) { return false }
+        // Not between a table's rows.
+        if gap > 0, gap < lines.count, let table = styler.blockMap.table(containing: gap), table.contains(gap - 1) { return false }
         return true
     }
 
@@ -929,6 +963,15 @@ extension MarkdownEditing {
         var range = markdownSelection
         var insert = text
         if !ownLine, blockUnderCaret != nil { insert = "\n" + insert }
+        // In a table, a block (a picture, a rule) goes under the table; text goes into the cell
+        // as a cell can hold it.
+        if let line = styler.blockMap.line(at: range.location), let table = styler.gridTable(atLine: line.index) {
+            if ownLine {
+                range = NSRange(location: styler.blockMap.lines[table.last].range.upperBound, length: 0)
+            } else {
+                insert = MarkdownTable.escapeCell(insert)
+            }
+        }
         if ownLine {
             let before = range.location > 0 ? ns.substring(with: NSRange(location: range.location - 1, length: 1)) : "\n"
             let afterIndex = range.location + range.length
@@ -1005,6 +1048,8 @@ extension MarkdownTextView: MarkdownEditing {
     /// ⇧↩ and ⌥↩ give a plain newline; Return continues lists, tasks and quotes.
     public override func insertNewline(_ sender: Any?) {
         defer { revealCaretAfterReturn() }
+        // A cell holds no line break: there ⇧↩ and ⌥↩ are Return too.
+        if selectionIsInTable { _ = tableReturn(); return }
         let flags = NSApp.currentEvent?.modifierFlags ?? []
         if !flags.contains(.shift), !flags.contains(.option), returnPressed() { return }
         super.insertNewline(sender)
@@ -1044,6 +1089,7 @@ extension MarkdownTextView: MarkdownEditing {
     public override func insertText(_ string: Any, replacementRange: NSRange) {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string
         if !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(), let typed {
+            if tableTyped(typed) { return }
             if typedOnBlock(typed) { return }
             if typed == " ", spacePressed() { return }
             // The mark that completes a closing fence leaves the block (`fenceMarkTyped`); the
@@ -1058,7 +1104,20 @@ extension MarkdownTextView: MarkdownEditing {
     /// makes the line under it and goes there.
     public override func moveDown(_ sender: Any?) {
         if stepOutBelowLastBlock() { return }
+        if tableMoveVertically(1) { return }
+        let before = selectedRange()
         super.moveDown(sender)
+        if selectedRange() == before, stepIntoTable(1) { return }
+        enterTable(from: before, movingDown: true)
+    }
+
+    /// ↑ and ↓ in a table go by the grid's rows, not by the hidden source's lines.
+    public override func moveUp(_ sender: Any?) {
+        if tableMoveVertically(-1) { return }
+        let before = selectedRange()
+        super.moveUp(sender)
+        if selectedRange() == before, stepIntoTable(-1) { return }
+        enterTable(from: before, movingDown: false)
     }
 
     public override func moveRight(_ sender: Any?) {
@@ -1069,10 +1128,12 @@ extension MarkdownTextView: MarkdownEditing {
     /// Tab and ⇧Tab move list items and tasks in and out a level; elsewhere they
     /// insert a tab as usual.
     public override func insertTab(_ sender: Any?) {
+        if tableTab(forward: true) { return }
         if !indentListLines(by: 1) { super.insertTab(sender) }
     }
 
     public override func insertBacktab(_ sender: Any?) {
+        if tableTab(forward: false) { return }
         if !indentListLines(by: -1) { super.insertBacktab(sender) }
     }
 
@@ -1092,7 +1153,8 @@ extension MarkdownTextView: MarkdownEditing {
     @objc func toggleNumberedList(_ sender: Any?) { setPrefix(.numbered(1, ".")) }
     @objc func toggleTask(_ sender: Any?) { setPrefix(.task(bullet: "-", status: .notStarted)) }
     @objc func toggleQuote(_ sender: Any?) { setPrefix(.quote) }
-    @objc func toggleTaskDone(_ sender: Any?) { toggleTaskDoneLines() }
+    /// ⌘↩ in a table is a new row under the caret's; elsewhere it ticks the task.
+    @objc func toggleTaskDone(_ sender: Any?) { if !tableAddRow(above: false) { toggleTaskDoneLines() } }
     @objc func toggleCodeBlock(_ sender: Any?) { toggleCodeBlockLines() }
     @objc func insertHorizontalRule(_ sender: Any?) { insertMarkdown("---", ownLine: true) }
 }

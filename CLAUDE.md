@@ -196,6 +196,65 @@
   `NSItemProvider` offering `public.png` (a PNG whatever went in), Cancel is expected through
   `didFailToShareItems` (not yet tried). A sitting cut short by a kill leaves its
   `FoolscapMarkup-<uuid>` folder in the temporary directory for the system to clear.
+- Tables (0.32.0, both apps): the file holds a plain pipe table (`| a | b |`, a delimiter line
+  `| --- | :-: |`, rows; never padded, no markers) and the page shows a grid drawn over it. Core:
+  `MarkdownTable` (what a cell is, how a row is written, the row and column edits; a cell's `edit`
+  range is where the caret may rest: the text between the pipes less one pad space each side, an
+  empty cell `|  |` the point between its two) and `BlockMap.tables`/`table(containing:)`, spans
+  found by a post-pass: no new `BlockKind`, a table's lines stay `.plain`. The one test for "a
+  table line" is `MarkdownStyler.gridTable(atLine:)` (nil inside a fold); such lines are not in
+  `hiddenLines` (that set means a fold) and not `isCollapsed` (that means a picture). The styler
+  styles them away: each row's line a 1 pt hairline whose paragraph spacing is that row's height
+  (`overlayHeights`, as a picture's), the delimiter 0.01 pt, so a row's line sits at its row's
+  top and the text after the table keeps to the ruling. `OverlayController.syncTables` lays each
+  table out (`TableLayout`: one small TextKit 2 stack per cell over the cell's own characters, one
+  for one, so an offset in a cell is an offset in the note; columns as wide as their text when the
+  table fits the column, else squeezed between longest word and natural width with the cells
+  wrapping; rows whole pitches; cells whose text and look did not change are reused) and places a
+  `TableGridView` per table with its top rule a rule's depth above the header's line, so the
+  grid's rules are the page's. The text view keeps the caret, the selection and every key: on the
+  Mac the grid draws the selection and a blinking caret view of its own (`insertionPointColor`
+  goes clear in a table, `scheduleTableCaretReveal` scrolls to a caret in a wrapped row,
+  `firstRect(forCharacterRange:)` answers from the grid for the tag list); on the phone the grid
+  is passive and the text view's `caretRect(for:)`, `selectionRects(for:)`, `firstRect(for:)` and
+  `closestPosition(to:)` answer from it (`drawsOwnCaret` is the fallback if a release ignores
+  them). The rules (`TableEditing.swift`): the caret rests only in a cell (`tableRestingCaret`,
+  from `restingCaret`), a selection only inside one cell or over a whole table
+  (`restingSelection`), and one net under every edit (`tableAllowsEdit`, from the Mac's
+  `shouldChangeText(inRanges:)`, bypassed while undoing, and the phone's `shouldChange`): inside a
+  table text changes only within a cell or by whole lines, so no key, drop or join eats a pipe.
+  Keys: Tab/⇧Tab next/previous cell (a new row from the last cell), Return the cell below (a new
+  row from the last row; on an empty last row it removes the row and leaves the table), ⌘↩ a new
+  row under the caret's (`toggleTaskDone` tries `tableAddRow` first; elsewhere it still ticks the
+  task), ↑/↓ by the grid (`tableMoveVertically`, `enterTable`; `stepIntoTable` for a caret on the line
+  straight above or below a table, which TextKit's own ↑/↓ left where it was), a typed `|` becomes `\|`, Return
+  after a typed `| a | b |` header makes the table. Format ▸ Table: Insert Table ⌃⌘T (3 columns,
+  a header and two rows), Add Row Above/Below ⌃⌘↑/↓, Add Column Left/Right ⌃⌘←/→, Delete Row
+  ⌃⌘⌫, Delete Column ⌃⇧⌘⌫ (the last column takes the table), Align Column Left/Centre/Right (the
+  same again takes it off), Delete Table (the caret is left on an empty line: the one under or
+  over the table, else the table's own line, kept empty); each is one `replace` (`writeTable` rewrites only the
+  lines that differ), so one undo step, and a table that ends the note is always given a line
+  after it. Mouse (Mac): click, drag, double and triple click select in a cell; hovering shows a
+  `+` bar under the last row and beside the last column, and a handle on the left rule by the
+  pointer's row and on the top rule over its column, each opening that row's or column's menu;
+  right-click in a cell has everything. Phone: the keyboard bar leads with previous/next cell,
+  add/delete row and column and alignment while the caret is in a table (`accessory.inTable`),
+  has Insert Table, and the long-press menu ends with a Table submenu. Paste into a cell is one
+  line with its pipes escaped; a picture pasted there goes under the table. HTML export writes
+  `<table>` with alignment; the PDF export calls `prepareForPrinting()` so rows have their room
+  before the page is drawn, and the printed view keeps the height it grew to for a table that
+  ends the note. Spelling is not marked in a table (the delegate's `isCode` answers true for its
+  lines and `setSpellingState` refuses them: a word typed in a cell was marked as the caret left
+  it, a red dot at the row's edge). Not done: moving rows or columns, Show Markdown for a table, `<br>`
+  in a cell, link clicks in cells, ⇧Tab from a hardware keyboard on the phone,
+  sideways scrolling. Verification: `--type` takes `{table}` `{rowabove}` `{rowbelow}` `{colleft}`
+  `{colright}` `{delrow}` `{delcol}` `{alignleft}` `{aligncenter}` `{alignright}` `{deltable}`
+  `{taskdone}` (sent as commands, like `{markup}`) and `{backtab}`; the hover chrome, clicks and
+  drags in cells and the right-click menu are Sean's to try (synthetic mouse events are ignored).
+  In a launch's arguments every `-key value` pair goes before the first `--flag`: `-themeID
+  daylight` after `--tab=daily` was taken as a file to open and no window came (2026-12-06).
+  Never toggle a fold in a launch given `-foldedSections`: the write would replace the real
+  default with the argument's dictionary.
 - `NSTextView.maxSize` must be set to greatestFiniteMagnitude or the view never
   grows past the clip view and scrolling silently stops.
 - Rotated SwiftUI labels keep their unrotated layout size: collapse them with

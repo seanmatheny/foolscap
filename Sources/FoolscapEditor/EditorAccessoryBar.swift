@@ -14,6 +14,10 @@ public final class EditorAccessoryModel {
     @ObservationIgnored public var onPickPhoto: (() -> Void)?
     /// Opens the system find bar over the note.
     @ObservationIgnored public var onFind: (() -> Void)?
+    /// True while the caret is in a table's cell: the bar then leads with the table's buttons.
+    public var inTable = false
+    /// To the next cell (true) or the one before.
+    @ObservationIgnored public var onTableStep: (Bool) -> Void = { _ in }
 
     public init() {}
 }
@@ -33,15 +37,42 @@ public struct EditorAccessoryBar: View {
         (.code, "chevron.left.forwardslash.chevron.right"),
         (.link, "link"), (.heading1, "1.square"), (.heading2, "2.square"), (.heading3, "3.square"),
         (.bulletList, "list.bullet"), (.numberedList, "list.number"), (.task, "checklist"), (.toggleTaskDone, "checkmark.circle"),
-        (.quote, "text.quote"), (.codeBlock, "curlybraces"), (.horizontalRule, "minus"),
+        (.quote, "text.quote"), (.codeBlock, "curlybraces"), (.insertTable, "tablecells"), (.horizontalRule, "minus"),
         (.foldSection, "chevron.up"), (.unfoldSection, "chevron.down"),
     ]
+
+    /// What the bar leads with while the caret is in a table.
+    private static let tableCommands: [(EditorCommand, String)] = [
+        (.tableRowBelow, "rectangle.badge.plus"), (.tableColumnRight, "rectangle.split.3x1"),
+        (.tableDeleteRow, "rectangle.badge.minus"), (.tableDeleteColumn, "rectangle.split.3x1.slash"),
+        (.tableAlignLeft, "text.alignleft"), (.tableAlignCenter, "text.aligncenter"), (.tableAlignRight, "text.alignright"),
+    ]
+
+    private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(model.theme.ink.color)
+        .accessibilityLabel(label)
+    }
 
     public var body: some View {
         let theme = model.theme
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if model.tags.tags.isEmpty {
+                    if model.inTable {
+                        button("arrow.left.to.line", label: "Previous Cell") { model.onTableStep(false) }
+                        button("arrow.right.to.line", label: "Next Cell") { model.onTableStep(true) }
+                        ForEach(Array(Self.tableCommands.enumerated()), id: \.offset) { _, entry in
+                            button(entry.1, label: entry.0.title) { model.onCommand(entry.0) }
+                        }
+                        Rectangle().fill(theme.ink.color.opacity(0.2)).frame(width: 1, height: 22).padding(.horizontal, 4)
+                    }
                     if let pick = model.onPickPhoto {
                         Button(action: pick) {
                             Image(systemName: "photo")

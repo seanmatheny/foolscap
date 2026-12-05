@@ -15,7 +15,11 @@ import Foundation
         try FileManager.default.createDirectory(at: img.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: img)
         try "# One\n\n- [ ] A task #t\n\n![pic](../Attachments/2026-09-20/pic.png)\n".write(to: folder.url(for: d1), atomically: true, encoding: .utf8)
-        try "# Two\n\nSecond day.\n".write(to: folder.url(for: d2), atomically: true, encoding: .utf8)
+        // The second day ends on a table, with no line after it: the PDF must still have room for its rows.
+        let table = "| Item | Owner | Notes |\n| --- | :-: | --: |\n| Tea | Sean | **bold** and `code` |\n"
+            + "| Coffee beans from the roastery down the road | Ada | a long cell that wraps once the table is as wide as the page allows |\n"
+            + "| Milk |  | last |"
+        try ("# Two\n\nSecond day.\n\n" + table).write(to: folder.url(for: d2), atomically: true, encoding: .utf8)
         let library = try NotebookLibrary(folder: folder, indexPath: TestIndex.path)
 
         let out = tmp.appendingPathComponent("out", isDirectory: true)
@@ -33,6 +37,8 @@ import Foundation
                                            theme: .classicBlack, to: out.appendingPathComponent("two.html"))
         let htmlText = try String(contentsOf: html.files[0], encoding: .utf8)
         #expect(htmlText.contains("<h1>Two</h1>"))
+        #expect(htmlText.contains("<table>"))
+        #expect(htmlText.contains("<td style=\"text-align: center\">Sean</td>"))
 
         let tb = try await NoteExporter.export(library: library, scope: .day(d1), format: .textbundle, includeAttachments: true,
                                          theme: .classicBlack, to: out.appendingPathComponent("one.textbundle"))
