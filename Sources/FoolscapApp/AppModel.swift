@@ -235,11 +235,14 @@ final class AppModel: AppModelCore {
         if let raw = flagValue("--type") {
             // Named keys: {up} {down} {left} {right} {tab} {esc} {paste} (⌘V) {fold} (⌥⌘←, Fold
             // Section) {unfold} (⌥⌘→) {markup} (Format ▸ Mark Up Picture, sent as the command: the
-            // ⇧⌘A key event posted here does not reach the menu) {wait} (a second's pause);
+            // ⇧⌘A key event posted here does not reach the menu) {wait} (a second's pause)
+            // {cmd-n} (⌘N: the Tasks or Jira tab's new-task field takes the caret) {cmd-return}
+            // (⌘Return: an add field or the quick-task panel files its task into Today);
             // \n is Return.
             let named: [String: (chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = [
                 "up": ("\u{F700}", 126, []), "down": ("\u{F701}", 125, []), "left": ("\u{F702}", 123, []),
                 "right": ("\u{F703}", 124, []), "tab": ("\t", 48, []), "esc": ("\u{1B}", 53, []), "paste": ("v", 9, .command),
+                "cmd-n": ("n", 45, .command), "cmd-return": ("\r", 36, .command),
                 "fold": ("\u{F702}", 123, [.command, .option]), "unfold": ("\u{F703}", 124, [.command, .option]),
                 "markup": ("{markup}", 0, []), "wait": ("", 0, [])]
             var keys: [(chars: String, code: UInt16, flags: NSEvent.ModifierFlags)] = []
@@ -257,11 +260,14 @@ final class AppModel: AppModelCore {
                     if let text = view as? NSTextView, text.isEditable { return text }
                     return view.subviews.lazy.compactMap { editor(in: $0) }.first
                 }
-                guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }),
-                      let textView = window.firstResponder as? NSTextView ?? editor(in: window.contentView) else { return }
+                guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) else { return }
                 window.makeKeyAndOrderFront(nil)
-                window.makeFirstResponder(textView)
-                textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+                // A page with no text view (the Tasks and Jira tabs: their fields have none until
+                // they hold the caret) gets the keys all the same, so {cmd-n} can reach its field.
+                if let textView = window.firstResponder as? NSTextView ?? editor(in: window.contentView) {
+                    window.makeFirstResponder(textView)
+                    textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+                }
                 // Posted to the event queue from a background thread (postEvent allows
                 // that), so keys also reach the completion list's own event loop.
                 let windowNumber = window.windowNumber

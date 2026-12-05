@@ -84,7 +84,7 @@ public struct PreferencesView: View {
         settingsForm(height: 800) {
             Section("Shortcuts") {
                 LabeledContent("Quick task (anywhere)") { ShortcutRecorder(name: "quickTaskHotKey", defaultCombo: .quickTaskDefault) }
-                Text("Opens a small panel over any app; ↩ adds the task to the Tasks tab.")
+                Text("Opens a small panel over any app; ↩ adds the task to the Tasks tab, ⌘↩ (or the panel's sun) adds it straight into Today. ⌘↩ does the same in the Tasks and Jira tabs' new-task fields.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Tabs") { Text(tabsSummary).foregroundStyle(.secondary) }
             }
@@ -93,7 +93,7 @@ public struct PreferencesView: View {
                 shortcutRow("Link (a URL on the clipboard fills the address)", "⌘K")
                 shortcutRow("Heading 1–6 (again for plain text)", "⌘1 – ⌘6")
                 shortcutRow("Bulleted list · Numbered list · Task", "⇧⌘L · ⌥⌘L · ⌥⌘T")
-                shortcutRow("Mark task done", "⌘↩")
+                shortcutRow("Mark task done (in a note)", "⌘↩")
                 shortcutRow("Block quote · Code block · Horizontal rule", "⌘' · ⌥⌘C · ⌥⌘-")
                 shortcutRow("Next list item, task or quote line", "↩")
                 shortcutRow("Plain new line inside a list", "⇧↩")

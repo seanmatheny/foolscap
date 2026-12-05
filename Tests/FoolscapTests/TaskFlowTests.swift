@@ -140,4 +140,23 @@ import Foundation
         // Without the check, duplicates are the caller's business.
         #expect(await library.addStandaloneTask("Call Bob #scribe"))
     }
+
+    /// ⌘Return or the sun in an add field: the task is written already in Today, so the
+    /// day's page lists it without a second step.
+    @Test func aTaskAddedIntoTodayIsOnTodaysPage() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-add-today-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let folder = NotesFolder(root: tmp)
+        try folder.ensureLayout()
+        let library = try NotebookLibrary(folder: folder, indexPath: TestIndex.path)
+        #expect(await library.addStandaloneTask("Ring the vet #home", status: .today))
+        #expect(await library.addStandaloneTask("Later"))
+        let text = try String(contentsOf: folder.tasksFile, encoding: .utf8)
+        #expect(text == NotesFolder.tasksTemplate + "- [/] Ring the vet #home\n- [ ] Later\n")
+        await library.rescan(full: true)
+        let tasks = try library.index.tasks()
+        #expect(tasks.map(\.status) == [.today, .notStarted])
+        let onThePage = TodayTasks.select(from: tasks, today: DayKey("2026-12-06")!)
+        #expect(onThePage.map(\.title) == ["Ring the vet #home"])
+    }
 }

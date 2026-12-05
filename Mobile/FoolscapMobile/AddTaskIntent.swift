@@ -21,6 +21,37 @@ struct AddTaskIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let added = try await QuickTask.file(text, status: .notStarted)
+        return .result(dialog: "Added to Foolscap: \(added)")
+    }
+}
+
+/// "Add a Task for Today": the same, with the task put straight into Today, so it shows in
+/// the Today panel on the day's page (the Mac's ⌘Return in the quick-task panel).
+struct AddTodayTaskIntent: AppIntent {
+    static let title: LocalizedStringResource = "Add a Task for Today"
+    static let description = IntentDescription("Adds a task to Foolscap and puts it in Today, so it shows on today's page. #tags and !! for priority are welcome.")
+    static let openAppWhenRun = false
+
+    @Parameter(title: "Task", requestValueDialog: "What is the task for today?")
+    var text: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Add \(\.$text) to Today in Foolscap")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let added = try await QuickTask.file(text, status: .today)
+        return .result(dialog: "Added to Today in Foolscap: \(added)")
+    }
+}
+
+/// What both intents do: the line goes into Tasks.md under `status`.
+@MainActor
+enum QuickTask {
+    /// Returns the task as it was written (trimmed); throws when there is nothing to write.
+    static func file(_ text: String, status: TaskStatus) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw AddTaskError.empty }
         let library: NotebookLibrary
@@ -33,8 +64,8 @@ struct AddTaskIntent: AppIntent {
             let root = BookmarkedFolder.resolve() ?? NotesFolder.defaultRoot
             library = try NotebookLibrary(folder: NotesFolder(root: root))
         }
-        guard await library.addStandaloneTask(trimmed) else { throw AddTaskError.empty }
-        return .result(dialog: "Added to Foolscap: \(trimmed)")
+        guard await library.addStandaloneTask(trimmed, status: status) else { throw AddTaskError.empty }
+        return trimmed
     }
 }
 
@@ -43,12 +74,17 @@ enum AddTaskError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource { "The task is empty." }
 }
 
-/// The phrases Siri and the Shortcuts app offer for the task.
+/// The phrases Siri and the Shortcuts app offer for the two.
 struct FoolscapShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: AddTaskIntent(),
                     phrases: ["Add a task to \(.applicationName)", "Add \(.applicationName) task", "New task in \(.applicationName)"],
                     shortTitle: "Add a Task",
                     systemImageName: "checklist")
+        AppShortcut(intent: AddTodayTaskIntent(),
+                    phrases: ["Add a task for today to \(.applicationName)", "Add \(.applicationName) task for today",
+                              "New task for today in \(.applicationName)"],
+                    shortTitle: "Add a Task for Today",
+                    systemImageName: "sun.max")
     }
 }

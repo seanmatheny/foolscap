@@ -118,6 +118,17 @@ public enum Platform {
         #endif
     }
 
+    /// Whether the keys are the notebook window's: false while a popover or the quick-task
+    /// panel is the key window over it. True with no key window at all (the app not in front).
+    @MainActor
+    public static var notebookWindowIsKey: Bool {
+        #if canImport(AppKit)
+        NSApp.keyWindow.map { $0 === NSApp.mainWindow } ?? true
+        #else
+        true
+        #endif
+    }
+
     public static func beep() {
         #if canImport(AppKit)
         NSSound.beep()

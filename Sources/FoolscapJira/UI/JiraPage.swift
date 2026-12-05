@@ -73,6 +73,8 @@ struct JiraPage: View {
             // ⌘N goes to the new-task field.
             Button("") { newTaskFocused = true }.keyboardShortcut("n", modifiers: [.command]).opacity(0)
         }
+        // ⌘Return in the new-task field makes the issue and pulls it straight into Today.
+        .addsToTodayOnCommandReturn(while: newTaskFocused) { submit(today: true) }
     }
 
     /// Scroll the issue into the middle of the page and light its row for a moment.
@@ -114,7 +116,8 @@ struct JiraPage: View {
         .frame(height: pitch * 1.5 - Self.fieldGap)
     }
 
-    /// Like the Tasks tab's: type the title, Return makes the task in Jira.
+    /// Like the Tasks tab's: type the title, Return makes the task in Jira; ⌘Return, or the
+    /// sun at the field's end, makes it and pulls it into Today as a row's sun would.
     private var newTaskField: some View {
         HStack(spacing: 8) {
             Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.dimInk.color)
@@ -125,7 +128,13 @@ struct JiraPage: View {
                 .onSubmit { submit() }
                 .disabled(section.isCreating)
             epicMenu
-            if section.isCreating { ProgressView().controlSize(.small) }
+            // The spinner takes the sun's place while the issue is being made.
+            if section.isCreating {
+                ProgressView().controlSize(.small)
+            } else {
+                AddToTodayButton(enabled: !newTaskText.trimmingCharacters(in: .whitespaces).isEmpty,
+                                 help: "Create it and pull it into Today (⌘Return)") { submit(today: true) }
+            }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 6).fill(theme.ink.color.opacity(newTaskFocused ? 0.07 : 0.04)))
@@ -171,11 +180,14 @@ struct JiraPage: View {
     }
 
     /// The text stays in the field when Jira refuses, with the reason in the status line.
-    private func submit() {
+    /// `today` also pulls the new issue into Today. The create is begun here, not inside the
+    /// task that waits for it, so a second press finds `isCreating` set and makes no twin.
+    private func submit(today: Bool = false) {
         let text = newTaskText.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !section.isCreating else { return }
+        let creation = section.createTask(summary: text, today: today)
         Task {
-            if await section.createTask(summary: text).value { newTaskText = "" }
+            if await creation.value { newTaskText = "" }
             newTaskFocused = true
         }
     }

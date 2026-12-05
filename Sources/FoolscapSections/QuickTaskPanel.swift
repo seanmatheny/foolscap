@@ -5,12 +5,15 @@ import FoolscapStore
 import FoolscapUI
 
 /// A floating, non-activating panel for jotting a task from anywhere.
-/// Enter appends it to today's note; Escape dismisses.
+/// Return appends it to Tasks.md under To do; ⌘Return, or the sun at the field's end,
+/// appends it straight into Today; Escape dismisses.
 @MainActor
 public final class QuickTaskPanel: NSObject, NSTextFieldDelegate {
     public static let shared = QuickTaskPanel()
     private var panel: NSPanel?
     private let field = NSTextField()
+    /// The sun at the field's end: a click files the task into Today, as ⌘Return does.
+    private let sun = NSButton()
     private let hint = NSTextField(labelWithString: "")
     private var library: NotebookLibrary?
     private var theme: NotebookTheme = .classicBlack
@@ -36,7 +39,7 @@ public final class QuickTaskPanel: NSObject, NSTextFieldDelegate {
         style(panel)
         field.stringValue = ""
         dismissedTag = nil
-        hint.stringValue = "Return adds to the Tasks tab · #tags welcome · Esc closes"
+        hint.stringValue = "↩ adds to Tasks · ⌘↩ adds to Today · #tags welcome · Esc closes"
         if let screen = NSScreen.main {
             let size = panel.frame.size
             let origin = NSPoint(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.maxY - size.height - 140)
@@ -56,16 +59,30 @@ public final class QuickTaskPanel: NSObject, NSTextFieldDelegate {
     /// keyboard input without activating the app.
     final class KeyablePanel: NSPanel {
         var onCancel: (() -> Void)?
+        var onCommandReturn: (() -> Void)?
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { false }
         override func cancelOperation(_ sender: Any?) { onCancel?() }
         override func resignKey() { super.resignKey(); onCancel?() }
+
+        /// ⌘Return is taken here, where the key window is asked before the menu bar: left to
+        /// the menus it is Format ▸ Mark Task Done, whose action falls through to the note in
+        /// the notebook window behind and re-marks the line its caret is on.
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+            if isVisible, isKeyWindow, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, flags == .command {
+                onCommandReturn?()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
     }
 
     private func makePanel() -> NSPanel {
         let panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 88),
                                  styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView], backing: .buffered, defer: false)
         panel.onCancel = { [weak self] in self?.dismiss() }
+        panel.onCommandReturn = { [weak self] in self?.commandReturn() }
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -87,9 +104,22 @@ public final class QuickTaskPanel: NSObject, NSTextFieldDelegate {
         field.delegate = self
         field.target = self
         field.action = #selector(submit)
-        field.frame = NSRect(x: 22, y: 40, width: 476, height: 30)
+        field.frame = NSRect(x: 22, y: 40, width: 446, height: 30)
         field.autoresizingMask = [.width]
         paper.addSubview(field)
+
+        sun.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: "Add to Today")
+        sun.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        sun.imagePosition = .imageOnly
+        sun.isBordered = false
+        // The caret stays in the field through a click on the sun.
+        sun.refusesFirstResponder = true
+        sun.toolTip = "Add to Today (⌘Return)"
+        sun.target = self
+        sun.action = #selector(submitToday)
+        sun.frame = NSRect(x: 472, y: 43, width: 26, height: 26)
+        sun.autoresizingMask = [.minXMargin]
+        paper.addSubview(sun)
 
         hint.frame = NSRect(x: 24, y: 14, width: 472, height: 16)
         hint.autoresizingMask = [.width]
@@ -112,14 +142,29 @@ public final class QuickTaskPanel: NSObject, NSTextFieldDelegate {
             .font: theme.type.body.nsFont.withSize(19), .foregroundColor: theme.dimInk.nsColor.withAlphaComponent(0.5)])
         hint.font = NSFont(name: theme.type.body.family ?? "Charter", size: 11) ?? .systemFont(ofSize: 11)
         hint.textColor = theme.dimInk.nsColor
+        sun.contentTintColor = theme.dimInk.nsColor
     }
 
-    @objc private func submit() {
+    /// Return: the task goes under To do.
+    @objc private func submit() { file(into: .notStarted) }
+
+    /// The sun: the task goes straight into Today.
+    @objc private func submitToday() { file(into: .today) }
+
+    /// ⌘Return: the tag list takes it as it takes Return, so a half-typed tag is never
+    /// filed; with no list up the task goes straight into Today.
+    private func commandReturn() {
+        if tagPopup.isVisible, let tag = tagPopup.selectedTag { acceptTag(tag); return }
+        file(into: .today)
+    }
+
+    private func file(into status: TaskStatus) {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let library else { dismiss(); return }
-        Task { await library.addStandaloneTask(text) }
+        hideTagList()
+        Task { await library.addStandaloneTask(text, status: status) }
         field.stringValue = ""
-        hint.stringValue = "Added “\(text.prefix(40))” to Tasks."
+        hint.stringValue = "Added “\(text.prefix(40))” to \(status == .today ? "Today" : "Tasks")."
         confirmTimer?.invalidate()
         confirmTimer = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.dismiss() }

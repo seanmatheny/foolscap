@@ -344,8 +344,13 @@ public final class JiraSection: NotebookSection {
 
     /// The sun button: the issue joins Today as a task in Tasks.md. ⌘Z takes the
     /// line out again if the sun wrote it, or sends it back to To do if it lifted one.
-    public func pull(_ issue: JiraIssue) {
-        guard let site = credentials?.site ?? URL(string: self.site) else { return }
+    public func pull(_ issue: JiraIssue) { pulling(issue) }
+
+    /// The sun's work, as a task a caller can wait for: a new issue created straight into
+    /// Today (`createTask(summary:today:)`) is pulled by this same code.
+    @discardableResult
+    private func pulling(_ issue: JiraIssue) -> Task<Void, Never> {
+        guard let site = credentials?.site ?? URL(string: self.site) else { return Task {} }
         let engine = engineForSync()
         // Registered now, so an undo in flight sees it as the redo; what to reverse is known once the write lands.
         let outcome = PullOutcome()
@@ -357,7 +362,7 @@ public final class JiraSection: NotebookSection {
             }
         }
         TaskUndo.manager?.setActionName("Pull \(issue.key) into Today")
-        Task { [weak self] in
+        return Task { [weak self] in
             outcome.value = await engine.pull(issue, site: site)
             guard let self else { return }
             self.state = await engine.state
@@ -475,16 +480,29 @@ public final class JiraSection: NotebookSection {
         return task
     }
 
+    /// The + field: a Task in Jira. With `today` (⌘Return or the field's sun) the new issue is
+    /// then pulled into Today as its row's sun would pull it, the same ledger entry and undo;
+    /// its Jira status is left alone. The task ends once that write has landed, and
+    /// `isCreating` holds until then, so the field stays shut until its text is cleared.
     @discardableResult
-    public func createTask(summary: String) -> Task<Bool, Never> {
+    public func createTask(summary: String, today: Bool = false) -> Task<Bool, Never> {
         isCreating = true
         let defaults = newTaskDefaults
-        let task = write(key: nil, phase: "Creating the task…") { engine, credentials in
-            _ = try await engine.create(summary: summary, defaults: defaults, credentials)
+        // The issue as the engine returned it: a sync in flight may replace `state.issues` meanwhile.
+        let made = Created()
+        let creation = write(key: nil, phase: "Creating the task…") { engine, credentials in
+            made.issue = try await engine.create(summary: summary, defaults: defaults, credentials)
         }
-        Task { [weak self] in _ = await task.value; self?.isCreating = false }
-        return task
+        return Task { [weak self] in
+            let ok = await creation.value
+            if ok, today, let issue = made.issue { _ = await self?.pulling(issue).value }
+            self?.isCreating = false
+            return ok
+        }
     }
+
+    /// The issue a create made, handed out of the write's closure.
+    private final class Created: @unchecked Sendable { var issue: JiraIssue? }
 
     @discardableResult
     public func comment(_ issue: JiraIssue, body: String) -> Task<Bool, Never> {

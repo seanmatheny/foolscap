@@ -73,7 +73,7 @@
   opening page),
   `--type=text` (posts key events into the focused text after 2s, e.g. to show tag
   completion; `\n` is Return, `{up}` `{down}` `{left}` `{right}` `{tab}` `{esc}` name
-  keys, `{fold}`/`{unfold}` are ⌥⌘←/→ on the caret's section, `{markup}` opens Markup on the picture the caret rests on (after an `{up}` onto it), `{wait}` pauses a second), `--quick-task` (opens the quick-task panel; `window-shot.sh … all`
+  keys, `{fold}`/`{unfold}` are ⌥⌘←/→ on the caret's section, `{markup}` opens Markup on the picture the caret rests on (after an `{up}` onto it), `{cmd-n}` is ⌘N (the Tasks or Jira tab's new-task field takes the caret: on a page with no text view the keys go to the window), `{cmd-return}` is ⌘Return (an add field or the quick-task panel files its task into Today), `{wait}` pauses a second), `--quick-task` (opens the quick-task panel; `window-shot.sh … all`
   captures it), `--backup=file.zip` and `--restore=file.zip` (no confirmation).
   Always use the `flag=value` form with `open Foolscap.app --args …`: a bare
   value argument (a date, a path, any word) makes AppKit treat the launch as
@@ -352,6 +352,30 @@
   order, then priority, then note order (`TaskPens.laneRank`, `TaskAggregator.tasks(pens:)`,
   `TodayTasks.select(pens:)`). `HighlightMark` multiplies into paper and screens onto a dark
   page (`isDark`).
+- Adding straight into Today (0.31.0, both apps): Return in an add field files the task under To do
+  as ever; ⌘Return, or the sun at the field's end (`AddToTodayButton`, FoolscapUI/AddToToday.swift),
+  files it into Today (`addStandaloneTask(status: .today)`), so the day's page lists it with no second
+  step. Nothing stays switched on (Sean's choice, 2026-12-06, over a sticky sun or a Today-by-default
+  setting; he also chose no add field in the daily page's Today panel: from a note it is ⇧⌘N, type,
+  ⌘Return). Three fields: the Tasks tab's (`TasksPage.submit(today:)`), the quick-task panel
+  (`file(into:)`, its own sun an `NSButton`) and the Jira tab's + (`JiraSection.createTask(summary:today:)`:
+  the issue the engine returns is kept in a box and pulled by `pulling(_:)`, the row's sun's own code, so
+  the ledger entry and the undo are the sun's, ⌘Z takes the Today line out and leaves the issue, and
+  Jira's status is not touched; `isCreating` holds through the pull and `JiraPage.submit` begins the
+  create outside its waiting task, so a second press makes no twin). ⌘Return is Format ▸ Mark Task
+  Done's in the menus. In the SwiftUI fields a hidden button claims it only while the field holds the
+  caret (`addsToTodayOnCommandReturn(while:)`: a button's shortcut in the key window is found before
+  the menus, as the pages' ⌘N is found before New Window's; windows that are not key are searched
+  too, so the press is let go while a popover is key, `Platform.notebookWindowIsKey`). In the panel
+  `KeyablePanel.performKeyEquivalent` takes it: left to the menus, Mark Task Done's nil-targeted action
+  fell through to the note in the window behind and re-marked the caret's line. While the panel's tag
+  list is up ⌘Return accepts the tag, as Return does. The phone has no ⌘: the suns in the two fields,
+  and `AddTodayTaskIntent` ("Add a Task for Today") beside `AddTaskIntent`, both through
+  `QuickTask.file`. Checked 2026-12-06 with posted keys only (`--tab=tasks '--type={cmd-n}{wait}Pay
+  rent{cmd-return}'`, and `--tab=daily --quick-task '--type=Call the bank{wait}{wait}{cmd-return}'`
+  with the note behind left byte-identical); real keys, the suns' clicks, a real Jira create and the
+  phone were Sean's to try. If a real ⌘Return in a field beeps, the menu won: make the menu item ask a Core hook
+  the field sets while it holds the caret (not `.onKeyPress`, which a ⌘ key never reaches).
 - Remove Task (0.25.0) in a row's menu, for tasks in Tasks.md only (`TaskItem.isStandalone`; a
   daily note's task is edited in the note): `TaskAggregator.remove` → `TaskProvider.remove`
   cuts the line and its notes (`NoteDocument.removeTaskBlock`) and ⌘Z puts the text back on its

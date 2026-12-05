@@ -482,7 +482,7 @@ struct PhoneSettingsPage: View {
                 }
             }
             Section("Quick task") {
-                Text("\"Add a Task to Foolscap\" is a Shortcut (in the Shortcuts app and Siri): put it on the Action button, in Control Center or on the Lock Screen to jot a task into the Tasks tab without opening Foolscap. #tags and !! for priority work there too.")
+                Text("\"Add a Task to Foolscap\" is a Shortcut (in the Shortcuts app and Siri): put it on the Action button, in Control Center or on the Lock Screen to jot a task into the Tasks tab without opening Foolscap. \"Add a Task for Today\" is its twin, and puts the task straight into Today. #tags and !! for priority work in both. In the Tasks and Jira tabs, the sun at the end of the new-task field does the same as it adds.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Index") {

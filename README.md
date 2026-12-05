@@ -39,7 +39,9 @@ notes (links welcome):
   task between them or click its checkbox; double-click (or the pencil) opens an
   editor for its one-line text and its notes; the tag button or the context menu
   adds `#tags`. Every change is written back into the note. `+` adds a task to
-  `Tasks.md`.
+  `Tasks.md`: Return files it under To do, ⌘Return (or the sun at the end of
+  the field) straight into Today. The Jira tab's `+` field does the same for a
+  new issue.
 - Priority: a task can start with `!`, `!!` or `!!!` (low, medium, high), the
   Reminders convention. The Tasks tab shows it as a blue, amber or red light
   before the title (click it, or use the context menu, to change it) and lists
@@ -51,8 +53,10 @@ notes (links welcome):
   tag being typed filters by prefix).
 - Search: ⌘⇧F searches all notes and tasks (SQLite FTS5); ⌘F finds in the page.
 - Quick task: ⌃⌥Space from any app (configurable in Settings) opens a small
-  panel; Return adds the task to the Tasks tab. Tasks added this way, or with
-  the tab's `+`, live in `Tasks.md` at the notebook root rather than in a day.
+  panel; Return adds the task to the Tasks tab, ⌘Return (or the panel's sun)
+  adds it straight into Today, where the day's page lists it. Tasks added this
+  way, or with the tab's `+`, live in `Tasks.md` at the notebook root rather
+  than in a day.
 - Text size: ⌘+ / ⌘− / ⌘0, or the slider in Settings. Ruling and line height
   scale with the text.
 - Tabs: ⌘D Daily Notes, ⌘T Tasks. ⌘⇧T is today, ⌘[ / ⌘] flip days. Tabs are

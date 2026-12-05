@@ -44,8 +44,11 @@ public final class TasksSection: NotebookSection {
     public func makeRootView() -> AnyView { AnyView(TasksPage(section: self)) }
 
     /// New tasks go to the standalone Tasks.md, so markdown stays the source of truth
-    /// without touching a daily page.
-    func addTask(_ text: String) { Task { await library.addStandaloneTask(text) } }
+    /// without touching a daily page: under To do, or straight into Today (⌘Return or the
+    /// field's sun).
+    func addTask(_ text: String, status: TaskStatus = .notStarted) {
+        Task { await library.addStandaloneTask(text, status: status) }
+    }
 
     func refreshKnownTags() {
         knownTags = aggregator.knownTags(adding: library.knownTags)
@@ -128,6 +131,8 @@ struct TasksPage: View {
                 Button("") { clearSelection() }.keyboardShortcut(.cancelAction).opacity(0)
             }
         }
+        // ⌘Return in the new-task field files the task straight into Today.
+        .addsToTodayOnCommandReturn(while: newTaskFocused) { submit(today: true) }
         .onChange(of: section.selectedTags) { _, _ in clearSelection() }
         .task { await section.aggregator.reload(); section.refreshKnownTags() }
         .onChange(of: section.library.knownTags) { _, _ in section.refreshKnownTags() }
@@ -165,7 +170,8 @@ struct TasksPage: View {
     }
 
     /// Always on the page, so adding tasks never takes a click first. Return adds
-    /// and keeps the focus for the next one.
+    /// and keeps the focus for the next one; ⌘Return, or the sun at the field's end,
+    /// adds it straight into Today.
     private var newTaskField: some View {
         HStack(spacing: 8) {
             Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.dimInk.color)
@@ -176,6 +182,7 @@ struct TasksPage: View {
                 .onSubmit { submit() }
                 .completesTags(in: $newTaskText, known: section.knownTags)
             TagCompletionRow(text: $newTaskText, known: section.knownTags)
+            AddToTodayButton(enabled: !newTaskText.trimmingCharacters(in: .whitespaces).isEmpty) { submit(today: true) }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 6).fill(theme.ink.color.opacity(newTaskFocused ? 0.07 : 0.04)))
@@ -214,11 +221,11 @@ struct TasksPage: View {
     }
 
     /// A task added while the list is filtered by tags takes those tags, so it
-    /// shows up in the list it was typed into.
-    private func submit() {
+    /// shows up in the list it was typed into. `today` puts it in Today as it is added.
+    private func submit(today: Bool = false) {
         guard !newTaskText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let text = section.selectedTags.reduce(newTaskText) { TaskLineParser.addingTag($1, to: $0) }
-        section.addTask(text)
+        section.addTask(text, status: today ? .today : .notStarted)
         newTaskText = ""
         newTaskFocused = true
     }

@@ -14,6 +14,7 @@ final class FakeJiraClient: JiraClient, @unchecked Sendable {
     var transitioned: [(key: String, id: String, resolution: String?)] = []
     var rejectTransition: String?
     var created: [JiraTaskDraft] = []
+    var rejectCreate: String?
     var comments: [(key: String, body: String)] = []
     var accountID = "acc-1"
     var taskTypeID: String? = "10008"
@@ -49,6 +50,7 @@ final class FakeJiraClient: JiraClient, @unchecked Sendable {
         }
     }
     func createTask(_ draft: JiraTaskDraft, _ credentials: JiraCredentials) async throws -> JiraIssue {
+        if let rejectCreate { throw JiraClientError.rejected(rejectCreate) }
         created.append(draft)
         nextKey += 1
         let issue = JiraIssue(key: "\(draft.projectKey)-\(nextKey)", summary: draft.summary, statusName: "Open", statusCategory: .new,
@@ -402,6 +404,38 @@ private let credentials = JiraCredentials(site: URL(string: "https://x.atlassian
         #expect(section.newTaskDefaults == JiraNewTaskDefaults(projectKey: "CPAS", epicKey: nil, boardID: nil))
         #expect(await section.createTask(summary: "A task").value && section.state.issues.first?.summary == "A task" && !section.isCreating)
         #expect(await section.comment(fix, body: "hi").value && client.comments.count == 1)
+    }
+
+    /// ⌘Return or the sun in the + field: the issue is made and pulled as its row's sun pulls it.
+    @Test func aNewTaskCanGoStraightIntoToday() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-jira-today-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let client = FakeJiraClient(), store = MemoryTokenStore()
+        let (section, _) = try makeSection(tmp, client: client, store: store)
+        try section.saveCredentials(site: "x.atlassian.net", email: "a@b.c", token: "tok")
+        await section.runSync()
+        let tasksFile = NotesFolder(root: tmp.appendingPathComponent("Notes")).tasksFile
+        func tasksText() -> String { (try? String(contentsOf: tasksFile, encoding: .utf8)) ?? "" }
+
+        // Return alone: the issue is made and Tasks.md is left as it was.
+        let before = tasksText()
+        #expect(await section.createTask(summary: "Only in Jira").value && client.created.count == 1)
+        #expect(tasksText() == before && section.state.ledger.isEmpty)
+
+        // Into Today: made, then written as a Today task with its link, and in the ledger.
+        #expect(await section.createTask(summary: "Doing it now", today: true).value && !section.isCreating)
+        let text = tasksText()
+        #expect(text.hasSuffix("- [/] CPAS-102 Doing it now #jira\n  https://x.atlassian.net/browse/CPAS-102\n"))
+        #expect(Array(section.state.ledger.keys) == ["CPAS-102"])
+        await section.reloadToday()
+        let made = try #require(section.state.issues.first { $0.key == "CPAS-102" })
+        #expect(section.isPulled(made))
+
+        // Refused by Jira: nothing is written, and the field opens again.
+        client.rejectCreate = "Summary is too long"
+        #expect(await section.createTask(summary: "Refused", today: true).value == false)
+        #expect(section.status.lastError == "Jira said: Summary is too long" && !section.isCreating)
+        #expect(tasksText() == text && client.created.count == 2)
     }
 
     @Test func theEpicChipPicksAmongTheProjectsOpenEpics() async throws {
