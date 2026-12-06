@@ -41,12 +41,37 @@ public struct EditorAccessoryBar: View {
         (.foldSection, "chevron.up"), (.unfoldSection, "chevron.down"),
     ]
 
-    /// What the bar leads with while the caret is in a table.
-    private static let tableCommands: [(EditorCommand, String)] = [
-        (.tableRowBelow, "rectangle.badge.plus"), (.tableColumnRight, "rectangle.split.3x1"),
-        (.tableDeleteRow, "rectangle.badge.minus"), (.tableDeleteColumn, "rectangle.split.3x1.slash"),
+    /// What the bar leads with while the caret is in a table, after the cell steps: a row
+    /// (split top and bottom) or a column (split left and right) with a + or − on it.
+    /// Until 0.33.0 the column buttons were a bare split and a symbol that does not exist
+    /// (`rectangle.split.3x1.slash`), so Delete Column showed as a blank gap.
+    private static let tableEdits: [(EditorCommand, rows: Bool, adds: Bool)] = [
+        (.tableRowBelow, true, true), (.tableDeleteRow, true, false),
+        (.tableColumnRight, false, true), (.tableDeleteColumn, false, false),
+    ]
+    private static let tableAlignments: [(EditorCommand, String)] = [
         (.tableAlignLeft, "text.alignleft"), (.tableAlignCenter, "text.aligncenter"), (.tableAlignRight, "text.alignright"),
     ]
+
+    private func tableEditButton(_ command: EditorCommand, rows: Bool, adds: Bool) -> some View {
+        let theme = model.theme
+        return Button { model.onCommand(command) } label: {
+            Image(systemName: rows ? "rectangle.split.1x2" : "rectangle.split.2x1")
+                .font(.system(size: 17, weight: .medium))
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: adds ? "plus.circle.fill" : "minus.circle.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(adds ? theme.accent.color : theme.ink.color)
+                        .background(Circle().fill(theme.page.paperColor.color).padding(-1.5))
+                        .offset(x: 6, y: 5)
+                }
+                .frame(width: 40, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.ink.color)
+        .accessibilityLabel(command.title)
+    }
 
     private func button(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -68,7 +93,10 @@ public struct EditorAccessoryBar: View {
                     if model.inTable {
                         button("arrow.left.to.line", label: "Previous Cell") { model.onTableStep(false) }
                         button("arrow.right.to.line", label: "Next Cell") { model.onTableStep(true) }
-                        ForEach(Array(Self.tableCommands.enumerated()), id: \.offset) { _, entry in
+                        ForEach(Array(Self.tableEdits.enumerated()), id: \.offset) { _, entry in
+                            tableEditButton(entry.0, rows: entry.rows, adds: entry.adds)
+                        }
+                        ForEach(Array(Self.tableAlignments.enumerated()), id: \.offset) { _, entry in
                             button(entry.1, label: entry.0.title) { model.onCommand(entry.0) }
                         }
                         Rectangle().fill(theme.ink.color.opacity(0.2)).frame(width: 1, height: 22).padding(.horizontal, 4)

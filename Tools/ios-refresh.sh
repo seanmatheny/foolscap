@@ -119,7 +119,7 @@ if [ $(( expires - $(date +%s) )) -lt $(( NEED_LEFT_DAYS * day )) ]; then
     fail "Xcode signed with a profile expiring $(date -r "$expires" '+%Y-%m-%d %H:%M'); not installing"
 fi
 
-make -C "$WORKTREE" ios-install IOS_UDID="$UDID" IOS_DERIVED="$DERIVED"
+make -C "$WORKTREE" ios-send IOS_UDID="$UDID" IOS_DERIVED="$DERIVED"
 
 print -r -- "$expires" > "$STAMP"
 until="$(date -r "$expires" '+%a %-d %b %H:%M')"

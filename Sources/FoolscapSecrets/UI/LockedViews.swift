@@ -9,10 +9,13 @@ struct LockedView: View {
     @State private var passphrase = ""
     @State private var showPassphrase = false
     @FocusState private var passphraseFocused: Bool
+    /// "Use Face ID from now on", under the passphrase on a device with no key for the vault.
+    @State private var setUpDevice = true
 
     private var pitch: CGFloat { theme.linePitch }
     private var scale: CGFloat { theme.type.body.size / 15 }
     private var unlocking: Bool { section.vault.state == .unlocking }
+    private var offersSetUp: Bool { !section.vault.hasDeviceWrap && section.vault.canEnrolDevice }
 
     var body: some View {
         let hasDevice = section.vault.hasDeviceWrap
@@ -70,9 +73,22 @@ struct LockedView: View {
                         .disabled(passphrase.isEmpty || unlocking)
                 }
                 .colorScheme(theme.isDark ? .dark : .light)
-                if !hasDevice, let store = section.vault.deviceStore {
-                    Text("\(store.displayName) is not set up for this vault on this \(DeviceAuth.deviceWord). Once it is open, the page offers to enrol it for next time"
-                         + (DeviceAuth.isPhone ? ", as does the Settings tab." : ", as does Settings ▸ Secrets."))
+                if offersSetUp {
+                    // A device with no key for the vault (a phone after the Mac made it, a
+                    // second Mac): say plainly that the passphrase is the way in this once, and
+                    // set Face ID or Touch ID up in the same step, ticked by default.
+                    Button { setUpDevice.toggle() } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: setUpDevice ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(setUpDevice ? theme.accent.color : theme.dimInk.color)
+                            Text("Use \(DeviceAuth.biometryName) from now on")
+                        }
+                        .font(theme.type.body.face(13 * scale))
+                        .foregroundStyle(theme.ink.color)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Text("\(DeviceAuth.biometryName) is not set up for Secrets on this \(DeviceAuth.deviceWord) yet, so the first unlock here needs the vault's recovery passphrase (the one chosen when the vault was made). With the box ticked, every unlock after this one is \(DeviceAuth.biometryName).")
                         .font(theme.type.body.face(12 * scale))
                         .foregroundStyle(theme.dimInk.color)
                         .multilineTextAlignment(.center)
@@ -91,7 +107,8 @@ struct LockedView: View {
         let pass = passphrase
         guard !pass.isEmpty else { return }
         passphrase = ""
-        Task { await section.unlock(passphrase: pass) }
+        let setUp: Bool? = offersSetUp ? setUpDevice : nil
+        Task { await section.unlock(passphrase: pass, setUpDevice: setUp) }
     }
 }
 
@@ -112,7 +129,7 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Keep passwords, keys and codes here, filed A–Z like an address book.")
                 .font(theme.type.body.face(15 * scale)).opacity(0.8)
-            Text("The vault is one AES-256 encrypted file inside your notebook folder, so it travels with your backups. Day to day it opens with \(DeviceAuth.biometryName)\(DeviceAuth.isPhone ? "" : " or your login password"). The recovery passphrase you choose now is the other way in, and the first way in on another Mac or phone, which can then enrol its own \(DeviceAuth.isPhone ? "Touch ID or Face ID" : "Face ID or Touch ID"): keep it somewhere safe. Nothing in the vault is indexed or searchable from the other tabs.")
+            Text("The vault is one AES-256 encrypted file inside your notebook folder, so it travels with your backups. Day to day it opens with \(DeviceAuth.biometryName)\(DeviceAuth.isPhone ? "" : " or your login password"). The recovery passphrase you choose now is the other way in, and the first way in on another Mac or phone, which can then set up its own \(DeviceAuth.isPhone ? "Touch ID or Face ID" : "Face ID or Touch ID") as it opens: keep it somewhere safe. Nothing in the vault is indexed or searchable from the other tabs.")
                 .font(theme.type.body.face(13.5 * scale))
                 .foregroundStyle(theme.dimInk.color)
                 .fixedSize(horizontal: false, vertical: true)

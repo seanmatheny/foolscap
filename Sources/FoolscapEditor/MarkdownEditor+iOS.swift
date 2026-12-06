@@ -170,12 +170,12 @@ public struct MarkdownEditor: UIViewRepresentable {
                         view?.perform(command)
                     }
                 }
-                var rows = [action(.tableRowBelow, "rectangle.badge.plus")]
-                if cell.row > 0 { rows.insert(action(.tableRowAbove, "rectangle.badge.plus"), at: 0) }
-                let columns = [action(.tableColumnLeft, "rectangle.split.3x1"), action(.tableColumnRight, "rectangle.split.3x1")]
+                var rows = [action(.tableRowBelow, "rectangle.split.1x2")]
+                if cell.row > 0 { rows.insert(action(.tableRowAbove, "rectangle.split.1x2"), at: 0) }
+                let columns = [action(.tableColumnLeft, "rectangle.split.2x1"), action(.tableColumnRight, "rectangle.split.2x1")]
                 let align = [action(.tableAlignLeft, "text.alignleft"), action(.tableAlignCenter, "text.aligncenter"),
                              action(.tableAlignRight, "text.alignright")]
-                var remove = [action(.tableDeleteColumn, "rectangle.split.3x1.slash", destructive: true), action(.tableDelete, "trash", destructive: true)]
+                var remove = [action(.tableDeleteColumn, "rectangle.split.2x1.slash", destructive: true), action(.tableDelete, "trash", destructive: true)]
                 if cell.row > 0 { remove.insert(action(.tableDeleteRow, "rectangle.badge.minus", destructive: true), at: 0) }
                 let table = UIMenu(title: "Table", image: UIImage(systemName: "tablecells"), children: [
                     UIMenu(options: .displayInline, children: rows), UIMenu(options: .displayInline, children: columns),

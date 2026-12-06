@@ -238,7 +238,9 @@
   `+` bar under the last row and beside the last column, and a handle on the left rule by the
   pointer's row and on the top rule over its column, each opening that row's or column's menu;
   right-click in a cell has everything. Phone: the keyboard bar leads with previous/next cell,
-  add/delete row and column and alignment while the caret is in a table (`accessory.inTable`),
+  add/delete row and column and alignment while the caret is in a table (`accessory.inTable`;
+  since 0.33.0 the four are a row or column glyph with a + or − badge, `tableEditButton`: the
+  delete-column symbol named before did not exist and showed blank),
   has Insert Table, and the long-press menu ends with a Table submenu. Paste into a cell is one
   line with its pipes escaped; a picture pasted there goes under the table. HTML export writes
   `<table>` with alignment; the PDF export calls `prepareForPrinting()` so rows have their room
@@ -763,7 +765,8 @@
   on 2026-11-21 died 87 minutes later); it notifies on success and failure and logs to
   `~/Library/Logs/foolscap-ios-refresh.log`. `make ios` builds signed (team id in the
   gitignored `Mobile/team.xcconfig`, `make ios-team` prints it), `make ios-check` builds
-  unsigned (no Apple ID needed), `make ios-install` installs on `IOS_UDID`. Version and
+  unsigned (no Apple ID needed), `make ios-install` builds signed and installs on `IOS_UDID` (`make ios-send` sends
+  what is built, no build: the refresh script's, after its profile check). Version and
   build are the Mac app's. Only Sean can: sign the Apple ID into Xcode, run the first
   `make ios` with the phone cabled, turn on Developer Mode, tick "Connect via network" in
   Xcode ▸ Devices. Never run the refresh script while a build is up.
@@ -858,7 +861,10 @@
   unnatural and reverted in 0.17.1). The chip in the open tab's colour sits in the
   page's first row on the tab side; each page's top row keeps clear of it with `.clearOfTabChip()`
   (`\.pageChipInset`, 44 in page mode: the daily controls, the Tasks/Jira/Highlights/Secrets title
-  rows, the Scribe folder tabs). The chip or a pinch in (`MagnifyGesture` ending under 0.8) zooms
+  rows, the Scribe folder tabs, the Settings form's top margin, and the Secrets thumb index, which
+  starts below it). The chip's overlay already sits inside the safe area, so its top padding is a
+  plain 8 pt (`chipTop`): until 0.33.0 it added `safe.top` again and the chip landed a status bar
+  low, over the Secrets index's first letters and the Settings form. The chip or a pinch in (`MagnifyGesture` ending under 0.8) zooms
   out to the cover view (`compact`, 6 pt of leather above and below); a tab tap there
   (`NotebookView(onSelectTab:)`, called for the open tab too) zooms back in after the curl; the app
   zooms in 0.4 s after launch, or once the flyleaf is turned away. `--compact=page` previews the page
@@ -890,9 +896,12 @@
   (`thisDeviceSlot`, refreshed in `header`'s `didSet` and in `lock()`), since fingerprinting reads
   the key blobs. `enrolDevice()` never destroys a key now (the one key is shared by every vault on
   the device); `removeDevice(id:)` drops a slot; the passphrase slot is always there. On a device
-  with no slot, a passphrase unlock makes the page offer "Open with Face ID next time? Enrol / Not
+  with no slot, the locked page puts a ticked box "Use Face ID from now on" under the passphrase
+  (0.33.0: `SecretsSection.unlock(passphrase:setUpDevice:)` enrols as it opens, unticked it
+  declines; the old hint pointed at an offer that "Not now" had hidden for good), and an
+  unlock without it makes the page offer "Unlock with Face ID from now on? Turn On / Not
   now" (`SecretsSection.offersEnrolment`, declined into `secretsEnrolDeclined`), and Settings has
-  the same Enrol button plus the device list. `DeviceAuth` (FoolscapSecrets) names the biometry
+  the same Set Up button plus the device list. `DeviceAuth` (FoolscapSecrets) names the biometry
   ("Face ID"/"Touch ID"/"the passcode"), its symbol, the fallback title and this device's name;
   `Mobile/Info.plist` has `NSFaceIDUsageDescription`, without which the prompt fails. The phone's
   Enclave blob lives in its own Application Support/Foolscap/Secrets. `AutoLock` on iOS counts taps and
@@ -950,7 +959,7 @@
   title filter take a second header row, and the cover picker is a sheet (a `PaperPopover` on the Mac).
   The shelf's covers are not flattened (`standingOnShelf(flattened: false)`): a `drawingGroup` square
   showed as a paler box round each cover on textured paper (found 2026-11-23; the Highlights shelf
-  still flattens and likely shows the same).
+  did too and has stood unflattened since 0.33.0).
 - Reference folders (0.30.0, both apps): a folder on the shelf is a directory under `Reference/`,
   `NotesFolder.referenceFolderDepth` (3) deep at most (`Reference/A/B/C/Note.md`); none exist until
   one is made, and anything deeper on disk is neither listed nor indexed. `NotesFolder.listReference`

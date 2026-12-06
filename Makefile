@@ -74,7 +74,7 @@ VLM_XCODEBUILD := xcodebuild build -scheme scribe-vlm -configuration $(VLM_CONFI
   -destination 'platform=macOS' -derivedDataPath "$(CURDIR)/$(VLM_DERIVED)" -skipMacroValidation -quiet
 
 .PHONY: app app-debug run test install icon textures xcode clean sign scribe-vlm \
-        xcodegen ios-icon ios-project ios-team ios ios-check ios-install ios-refresh ios-agent-install
+        xcodegen ios-icon ios-project ios-team ios ios-check ios-install ios-send ios-refresh ios-agent-install
 
 app:
 	$(SWIFT) build -c release $(SWIFT_FLAGS)
@@ -202,11 +202,20 @@ ios-check: ios-project
 	$(IOS_XCODEBUILD) CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 	@echo "✅  builds for iOS (unsigned)"
 
-ios-install:
-	xcrun devicectl device install app --device $(IOS_UDID) "$(IOS_APP)"
+# ios-install builds the signed app first: on its own it once sent a stale build from
+# .build/ios, since ios-check builds elsewhere (2026-12-06). ios-send only sends what is
+# there, for Tools/ios-refresh.sh, which checks the built app's profile between the two.
+IOS_SEND = xcrun devicectl device install app --device $(IOS_UDID) "$(IOS_APP)"
+
+ios-install: ios
+	$(IOS_SEND)
 	@echo "✅  installed on $(IOS_UDID)"
 
-ios-refresh: ios ios-install
+ios-send:
+	$(IOS_SEND)
+	@echo "✅  installed on $(IOS_UDID)"
+
+ios-refresh: ios-install
 
 ios-agent-install:
 	mkdir -p ~/Library/LaunchAgents

@@ -270,6 +270,8 @@ struct RootView: View {
     @State private var pageMode = false
     /// The room the chip takes in a page's top row, on the tab side.
     static let chipInset: CGFloat = 44
+    /// The chip's top, below the safe area's (it is 28 pt tall, so it ends 36 pt down).
+    static let chipTop: CGFloat = 8
     @State private var choosingFolder = false
     @State private var offeringFolder = false
     /// The first-run offer to pick the iCloud folder has been shown.
@@ -303,11 +305,14 @@ struct RootView: View {
             .environment(\.pageContentInsets, pageMode ? EdgeInsets(top: safe.top, leading: 0, bottom: safe.bottom, trailing: 0) : EdgeInsets())
             .environment(\.pageChipInset, pageMode ? Self.chipInset : 0)
             // The open tab's chip, in the page's first row on the tab side (the pages' own top
-            // rows keep clear of it): a tap shows the tabs.
+            // rows keep clear of it): a tap shows the tabs. The overlay is laid out inside the
+            // safe area already: until 0.33.0 the padding added `safe.top` a second time, which
+            // put the chip a row low, over the Daily heading's fold, the Tasks add field, the
+            // shelves' sort buttons and the Secrets letters (B and C).
             .overlay(alignment: tabsLeft ? .topLeading : .topTrailing) {
                 if pageMode {
                     TabChip(colour: openTabColour) { zoomOut() }
-                        .padding(.top, safe.top + 8)
+                        .padding(.top, Self.chipTop)
                         .padding(.horizontal, 12)
                         .transition(.opacity)
                 }
@@ -398,6 +403,7 @@ struct TabChip: View {
 /// the notebook folder and the index.
 struct PhoneSettingsPage: View {
     @Environment(\.notebookTheme) private var theme
+    @Environment(\.pageChipInset) private var chipInset
     @Bindable var model: PhoneModel
     @Binding var choosingFolder: Bool
 
@@ -428,7 +434,7 @@ struct PhoneSettingsPage: View {
                 LabeledContent("Text size") {
                     HStack {
                         Slider(value: $textScale, in: 0.8...1.6, step: 0.05)
-                        Text("\(Int((textScale * 100).rounded()))%").monospacedDigit().frame(width: 44, alignment: .trailing)
+                        Text("\(Int((textScale * 100).rounded()))%").monospacedDigit().lineLimit(1).fixedSize()
                     }
                 }
                 Text("The phone's own, whatever the Mac uses.").font(.caption).foregroundStyle(.secondary)
@@ -467,7 +473,7 @@ struct PhoneSettingsPage: View {
             }
             Section("Secrets") {
                 Toggle("Keep secrets in the notebook", isOn: $secretsEnabled)
-                Text("Adds a padlocked Secrets tab: the vault file in the notebook folder, opened with Face ID once this phone is enrolled, or with its recovery passphrase. Nothing in it is indexed or searchable from the other tabs.")
+                Text("Adds a padlocked Secrets tab: the vault file in the notebook folder. The first time on this phone it opens with the vault's recovery passphrase; leave “Use Face ID from now on” ticked as you do, and after that it opens with Face ID. Nothing in it is indexed or searchable from the other tabs.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(model.sectionSettingsPanes.filter { $0.id == SecretsSection.sectionID }) { pane in pane.view }
             }
@@ -490,6 +496,8 @@ struct PhoneSettingsPage: View {
                 Text(version).font(.caption).foregroundStyle(.secondary)
             }
         }
+        // The first section header starts below the tab chip, which sits over the form's top.
+        .contentMargins(.top, chipInset > 0 ? chipInset : 0, for: .scrollContent)
         // A Form row fires every enabled button in it on a tap unless the buttons are
         // borderless, each its own target: Save next to Forget was running both
         // (found 2026-10-21: saving a corrected Jira site deleted the token).

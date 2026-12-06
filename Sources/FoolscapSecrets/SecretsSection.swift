@@ -163,9 +163,17 @@ public final class SecretsSection: NotebookSection {
         if vault.state == .unlocked { didUnlock() }
     }
 
-    public func unlock(passphrase: String) async {
+    /// The passphrase unlock. `setUpDevice` is the locked page's "Use Face ID from now on"
+    /// box, shown where this device has no key for the vault: ticked, the vault is wrapped for
+    /// this device as it opens (no prompt: making the key needs none), so the next unlock is
+    /// Face ID or Touch ID; unticked, the offer above the cards stays away.
+    public func unlock(passphrase: String, setUpDevice: Bool? = nil) async {
         await vault.unlock(passphrase: passphrase)
-        if vault.state == .unlocked { didUnlock() }
+        guard vault.state == .unlocked else { return }
+        didUnlock()
+        if let setUpDevice, vault.canEnrolDevice, !vault.hasDeviceWrap {
+            if setUpDevice { enrolThisDevice() } else { declineEnrolment() }
+        }
     }
 
     public func createVault(passphrase: String) throws {
@@ -189,7 +197,7 @@ public final class SecretsSection: NotebookSection {
             enrolMessage = nil
             setEnrolDeclined(false)
         } catch {
-            enrolMessage = "Could not enrol: \(error.localizedDescription)"
+            enrolMessage = "Could not set it up: \(error.localizedDescription)"
         }
     }
 

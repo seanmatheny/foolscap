@@ -375,6 +375,64 @@ import CryptoKit
 
 // MARK: - The editing form
 
+@Suite struct SecretsDeviceSetUpTests {
+    /// The locked page's "Use Face ID from now on" box (0.33.0): a passphrase unlock on a
+    /// device with no key for the vault sets this device up as it opens when ticked, and
+    /// declines the offer when unticked; a wrong passphrase sets nothing up.
+    @MainActor @Test func passphraseUnlockSetsUpThisDevice() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-secrets-setup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let folder = NotesFolder(root: tmp)
+        try folder.ensureLayout()
+        let library = try NotebookLibrary(folder: folder, indexPath: TestIndex.path)
+        let file = tmp.appendingPathComponent("vault.foolscap-secrets")
+
+        // The Mac makes the vault: its own key opens it, the phone's does not.
+        let mac = SecretsVault(url: file, deviceStores: [MemoryKeyStore()])
+        mac.passphraseIterations = 1000
+        mac.load()
+        try mac.create(passphrase: "open sesame")
+        mac.lock()
+
+        func phone(_ store: MemoryKeyStore) -> (SecretsSection, SecretsVault) {
+            let vault = SecretsVault(url: file, deviceStores: [store])
+            vault.passphraseIterations = 1000
+            let defaults = UserDefaults(suiteName: "foolscap-secrets-setup-\(UUID().uuidString)")!
+            let section = SecretsSection(library: library, vault: vault, defaults: defaults)
+            vault.load()
+            return (section, vault)
+        }
+
+        // Ticked, but the wrong passphrase: still locked, nothing set up.
+        let (ticked, tickedVault) = phone(MemoryKeyStore())
+        #expect(!tickedVault.hasDeviceWrap && tickedVault.canEnrolDevice)
+        await ticked.unlock(passphrase: "wrong", setUpDevice: true)
+        #expect(tickedVault.state != .unlocked && !tickedVault.hasDeviceWrap)
+        // Ticked and right: open, set up, no offer left over, and the next unlock is the device's.
+        await ticked.unlock(passphrase: "open sesame", setUpDevice: true)
+        #expect(tickedVault.state == .unlocked && tickedVault.hasDeviceWrap)
+        #expect(!ticked.offersEnrolment && ticked.enrolMessage == nil)
+        #expect(tickedVault.header?.devices?.count == 2)
+        ticked.lockNow()
+        await ticked.unlockWithDevice()
+        #expect(tickedVault.state == .unlocked)
+        ticked.lockNow()
+
+        // Unticked: open, nothing set up, and the offer above the cards stays away.
+        let (unticked, untickedVault) = phone(MemoryKeyStore())
+        await unticked.unlock(passphrase: "open sesame", setUpDevice: false)
+        #expect(untickedVault.state == .unlocked && !untickedVault.hasDeviceWrap)
+        #expect(unticked.enrolDeclined && !unticked.offersEnrolment)
+        unticked.lockNow()
+
+        // No box (a device already set up, or the old call): the offer is left as it was.
+        let (plain, plainVault) = phone(MemoryKeyStore())
+        await plain.unlock(passphrase: "open sesame")
+        #expect(plainVault.state == .unlocked && !plainVault.hasDeviceWrap && plain.offersEnrolment)
+        plain.lockNow()
+    }
+}
+
 @Suite struct SecretFormTests {
     @Test func readsAnEntryAndWritesItBack() {
         let raw = "## GitHub #work #dev\n- user: smat924\n- password: `Tr0ub4dor&3`\n- site: https://github.com/#login\n```asc\nline one\nline two\n```\nWork org account.\nSSO through Okta.\n"

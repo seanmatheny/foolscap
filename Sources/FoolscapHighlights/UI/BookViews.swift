@@ -81,7 +81,10 @@ struct ShelfCover: View {
 
     var body: some View {
         CoverThumbnail(url: url, title: title, author: author, width: width)
-            .standingOnShelf(width: width, lifted: lifted)
+            // Not flattened: on textured paper the flattened square showed as a paler box
+            // round each book, ending halfway down its title (seen on the phone, 2026-12-06),
+            // as Reference's covers did until 2026-11-23.
+            .standingOnShelf(width: width, lifted: lifted, flattened: false)
     }
 }
 

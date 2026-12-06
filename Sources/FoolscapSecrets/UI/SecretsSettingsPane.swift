@@ -37,7 +37,7 @@ struct SecretsSettingsPane: View {
         LabeledContent(DeviceAuth.biometryName) {
             HStack {
                 Text(deviceStatus).foregroundStyle(.secondary)
-                Button(section.vault.hasDeviceWrap ? "Re-enrol…" : "Enrol…") { enrol() }
+                Button(section.vault.hasDeviceWrap ? "Set Up Again" : "Set Up") { enrol() }
                     .disabled(!section.isUnlocked)
             }
         }
@@ -80,11 +80,13 @@ struct SecretsSettingsPane: View {
         }
         Text(section.isUnlocked
              ? "Import adds the entries of a markdown file in the vault's own format: a heading per entry (`## Title #tags`; any heading level is taken), then `- label: value` lines, a value in backticks kept secret. Entries already in the vault are skipped. (The same text pasted into a new card does the same.) Export writes the vault's markdown as a plain, readable file: for moving on, not for keeping."
-             : "Unlock Secrets in the notebook first to enrol Touch ID, change the passphrase, import or export.")
+             : "Unlock the Secrets tab first to set up \(DeviceAuth.biometryName), change the passphrase, import or export.")
             .font(.caption).foregroundStyle(.secondary)
         #else
         if !section.isUnlocked {
-            Text("Unlock Secrets in the notebook first to enrol \(DeviceAuth.biometryName) or change the passphrase.").font(.caption).foregroundStyle(.secondary)
+            Text(section.vault.hasDeviceWrap
+                 ? "Unlock the Secrets tab first to change these."
+                 : "To set up \(DeviceAuth.biometryName): unlock the Secrets tab once with the recovery passphrase, leaving “Use \(DeviceAuth.biometryName) from now on” ticked. (Or unlock it, come back here and tap Set Up.)").font(.caption).foregroundStyle(.secondary)
         }
         #endif
         Text(vaultStatus).font(.caption).foregroundStyle(.secondary)
@@ -93,8 +95,8 @@ struct SecretsSettingsPane: View {
 
     private var deviceStatus: String {
         guard let store = section.vault.deviceStore else { return "No device key store" }
-        if section.vault.hasDeviceWrap { return "Enrolled with \(store.displayName)" }
-        return section.vault.state == .absent ? "Set up with the vault" : "Not enrolled on this \(DeviceAuth.deviceWord)"
+        if section.vault.hasDeviceWrap { return "On, with \(store.displayName)" }
+        return section.vault.state == .absent ? "Set up with the vault" : "Not set up on this \(DeviceAuth.deviceWord)"
     }
 
     private var vaultStatus: String {
@@ -113,9 +115,9 @@ struct SecretsSettingsPane: View {
     private func enrol() {
         do {
             try section.vault.enrolDevice()
-            message = "Enrolled. The next unlock asks for \(section.vault.deviceStore?.displayName ?? "the device key")."
+            message = "Set up. The next unlock asks for \(section.vault.deviceStore?.displayName ?? "the device key")."
         } catch {
-            message = "Could not enrol: \(error.localizedDescription)"
+            message = "Could not set it up: \(error.localizedDescription)"
         }
     }
 

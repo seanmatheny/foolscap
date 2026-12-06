@@ -12,6 +12,9 @@ struct SecretsPage: View {
     @Environment(\.notebookTheme) private var theme
     @Environment(\.notebookTabEdge) private var tabEdge
     @Environment(\.compactPage) private var compact
+    /// The phone's tab chip sits at the top of the tab side, where the thumb index starts:
+    /// the index starts below it (until 0.33.0 the chip covered a letter or two).
+    @Environment(\.pageChipInset) private var chipRoom
     @Bindable var section: SecretsSection
     @FocusState private var searchFocused: Bool
     @State private var pageHeight: CGFloat = 710
@@ -19,10 +22,12 @@ struct SecretsPage: View {
     private var pitch: CGFloat { theme.linePitch }
     private var scale: CGFloat { theme.type.body.size / 15 }
     static let fieldGap: CGFloat = 3
+    /// The New button as the empty page names it: a phone has no ⌘N.
+    static let newHint = DeviceAuth.isPhone ? "New" : "New (⌘N)"
 
     var body: some View {
         let palette = EditorPalette(theme: theme)
-        let layout = ThumbIndexLayout(pageHeight: pageHeight)
+        let layout = ThumbIndexLayout(pageHeight: pageHeight - chipRoom)
         let group = layout.group(containing: section.selectedLetter)
         let unlocked = section.isUnlocked
         let left = tabEdge == .left
@@ -61,6 +66,7 @@ struct SecretsPage: View {
                     ThumbIndexView(layout: layout, selected: group, active: section.lettersWithMatches) { picked in
                         section.select(picked.letters.first { section.lettersWithEntries.contains($0) } ?? picked.letters[0])
                     }
+                    .padding(.top, chipRoom)
                 }
             }
             .onAppear { pageHeight = geo.size.height }
@@ -208,14 +214,14 @@ struct SecretsPage: View {
     /// second Mac): offer Face ID or Touch ID for next time, here rather than in Settings.
     private var enrolOffer: some View {
         let buttons = HStack(spacing: 12) {
-            Button("Enrol") { section.enrolThisDevice() }.foregroundStyle(theme.accent.color)
+            Button("Turn On") { section.enrolThisDevice() }.foregroundStyle(theme.accent.color)
             Button("Not now") { section.declineEnrolment() }.foregroundStyle(theme.dimInk.color)
         }
         .font(theme.type.body.face(12.5 * scale, weight: .semibold))
         .buttonStyle(.plain)
         let line = HStack(spacing: 8) {
             Image(systemName: DeviceAuth.biometrySymbol)
-            Text("Open with \(DeviceAuth.biometryName) next time?")
+            Text("Unlock with \(DeviceAuth.biometryName) from now on?")
         }
         return VStack(alignment: .leading, spacing: 4) {
             // One row where it fits (a window), the buttons under the question on a phone.
@@ -271,7 +277,9 @@ struct SecretsPage: View {
                 Text(emptyMessage(letters: letters))
                     .font(theme.type.body.face(14 * scale)).italic()
                     .foregroundStyle(theme.dimInk.color)
-                    .frame(height: pitch)
+                    .lineLimit(compact ? 3 : 1)
+                    .fixedSize(horizontal: false, vertical: compact)
+                    .frame(minHeight: pitch)
             }
         }
         .padding(.top, pitch / 2)
@@ -292,9 +300,9 @@ struct SecretsPage: View {
             let q = section.searchText.trimmingCharacters(in: .whitespaces)
             return tags.isEmpty ? "Nothing matches “\(q)”." : "Nothing matches “\(q)” with \(tags)."
         }
-        if section.showsAllLetters { return tags.isEmpty ? "Nothing in the vault yet. New (⌘N) adds a card." : "Nothing carries \(tags)." }
+        if section.showsAllLetters { return tags.isEmpty ? "Nothing in the vault yet. \(Self.newHint) adds a card." : "Nothing carries \(tags)." }
         let where_ = letters.map(\.description).joined(separator: ", ")
-        return tags.isEmpty ? "Nothing filed under \(where_) yet. New (⌘N) adds a card here."
+        return tags.isEmpty ? "Nothing filed under \(where_) yet. \(Self.newHint) adds a card here."
             : "Nothing under \(where_) carries \(tags); the brighter letters do, and \(tags) in the strip lists them all."
     }
 }

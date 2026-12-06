@@ -200,7 +200,7 @@ struct SearchCapsule: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
-        .background(Capsule().fill(theme.page.paperColor.color.opacity(0.85)).shadow(color: .black.opacity(0.08), radius: 2, y: 1))
+        .background(Capsule().fill(theme.page.paperColor.color.opacity(DayNavigator.capsuleOpacity(compact: compact))).shadow(color: .black.opacity(0.08), radius: 2, y: 1))
         .overlay(Capsule().stroke(theme.ink.color.opacity(hovering ? 0.2 : 0.1), lineWidth: 0.5))
         .onHover { hovering = $0 }
         .help("Search every day's notes and tasks (⇧⌘F)")
@@ -208,6 +208,10 @@ struct SearchCapsule: View {
 }
 
 struct DayNavigator: View {
+    /// The capsules' paper: on a phone the note scrolls under them, and at 0.85 its lines
+    /// read through the date and the magnifier.
+    static func capsuleOpacity(compact: Bool) -> Double { compact ? 0.97 : 0.85 }
+
     @Environment(\.notebookTheme) private var theme
     @Environment(\.compactPage) private var compact
     @Bindable var section: DailyNotesSection
@@ -245,7 +249,7 @@ struct DayNavigator: View {
         }
         .foregroundStyle(theme.ink.color.opacity(0.75))
         .padding(.horizontal, 4)
-        .background(Capsule().fill(theme.page.paperColor.color.opacity(0.85)).shadow(color: .black.opacity(0.08), radius: 2, y: 1))
+        .background(Capsule().fill(theme.page.paperColor.color.opacity(Self.capsuleOpacity(compact: compact))).shadow(color: .black.opacity(0.08), radius: 2, y: 1))
     }
 
     /// A chevron, with a finger's worth of hit area on a phone (the symbol stays small).
