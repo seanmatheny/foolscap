@@ -178,6 +178,56 @@ import Foundation
         await #expect(throws: ReferenceError.emptyTitle) { try await section.create(title: "  ") }
     }
 
+    @Test func importsAMarkdownFileWithThePicturesBesideIt() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-import-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createDirectory(at: outside.appendingPathComponent("img"), withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: outside.appendingPathComponent("img/my boiler.png"))
+        let text = "Service yearly.\r\n\r\n![boiler](img/my%20boiler.png)\r\n![web](https://example.com/a.png)\r\n![gone](img/missing.png)\r\n```\n![code](img/my%20boiler.png)\n```\n"
+        let file = outside.appendingPathComponent("Boiler Manual.md")
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try await section.createFolder(name: "Home")
+        section.showFolder("Home")
+        let path = try await section.importNote(from: file)
+        #expect(path == "Reference/Home/Boiler Manual.md")
+        #expect(section.mode == .note(path))
+        // Headed with its title, the picture copied and linked from the note's folder; the
+        // web address, the missing file and the code block left alone.
+        #expect(try String(contentsOf: folder.url(forRelativePath: path), encoding: .utf8) ==
+                "# Boiler Manual\n\nService yearly.\n\n![boiler](../../Attachments/misc/my-boiler.png)\n![web](https://example.com/a.png)\n![gone](img/missing.png)\n```\n![code](img/my%20boiler.png)\n```\n")
+        #expect(try Data(contentsOf: folder.url(forRelativePath: "Attachments/misc/my-boiler.png")) == Data([1, 2, 3]))
+        // The file read is untouched, and a second import takes the next free title and picture name.
+        #expect(try String(contentsOf: file, encoding: .utf8) == text)
+        let again = try await section.importNote(from: file)
+        #expect(again == "Reference/Home/Boiler Manual 2.md")
+        #expect(try String(contentsOf: folder.url(forRelativePath: again), encoding: .utf8).contains("](../../Attachments/misc/my-boiler-2.png)"))
+    }
+
+    @Test func importsATextBundle() async throws {
+        let (section, _, folder) = try await makeSection()
+        defer { try? FileManager.default.removeItem(at: folder.root) }
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-import-\(UUID().uuidString)/Garden.textbundle")
+        defer { try? FileManager.default.removeItem(at: bundle.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        try Data([7]).write(to: bundle.appendingPathComponent("assets/bed.jpg"))
+        try Data([8]).write(to: bundle.appendingPathComponent("assets/plan.pdf"))
+        try "{\"version\": 2}".write(to: bundle.appendingPathComponent("info.json"), atomically: true, encoding: .utf8)
+        try "# Garden\n\n![Raised bed](assets/bed.jpg \"The bed\")\n\nSee [the plan](<assets/plan.pdf>) and ![again](assets/bed.jpg).\n"
+            .write(to: bundle.appendingPathComponent("text.markdown"), atomically: true, encoding: .utf8)
+        let path = try await section.importNote(from: bundle)
+        #expect(path == "Reference/Garden.md")
+        #expect(try String(contentsOf: folder.url(forRelativePath: path), encoding: .utf8) ==
+                "# Garden\n\n![Raised bed](../Attachments/misc/bed.jpg \"The bed\")\n\nSee [the plan](<../Attachments/misc/plan.pdf>) and ![again](../Attachments/misc/bed.jpg).\n")
+        #expect(try Data(contentsOf: folder.url(forRelativePath: "Attachments/misc/plan.pdf")) == Data([8]))
+        #expect(section.notes.map(\.title) == ["Garden"])
+
+        let empty = bundle.deletingLastPathComponent().appendingPathComponent("Empty.textbundle")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        await #expect(throws: NoteImport.Failure.noText("Empty.textbundle")) { try await section.importNote(from: empty) }
+    }
+
     @Test func listingSkipsDotFilesAndOtherFiles() async throws {
         let (section, _, folder) = try await makeSection()
         defer { try? FileManager.default.removeItem(at: folder.root) }

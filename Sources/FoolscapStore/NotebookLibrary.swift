@@ -25,7 +25,7 @@ public final class NotebookLibrary {
     /// whenever the index changes, so completion never queries SQLite on a keystroke.
     public private(set) var knownTags: [String] = []
 
-    private var watcher: FolderWatcher?
+    private(set) var watcher: FolderWatcher?
     private var saveTask: Task<Void, Never>?
     /// The save in progress; the next one waits for it.
     private var saveChain: Task<Void, Never>?

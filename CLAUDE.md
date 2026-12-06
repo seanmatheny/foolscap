@@ -1008,3 +1008,13 @@
   `Attachments` inside `Reference/` (which would show as a folder). A folder renamed or moved in
   Finder keeps its notes' covers (`carryOver` pairs each customised note gone with the one new note
   of its file name, size and date). Backups carry files, so an empty folder does not survive a restore.
+- Importing into Reference (0.34.0, the Mac only): File ▸ Import into Reference… (`AppModel.importIntoReference`,
+  an `NSOpenPanel`, several files at once) makes notes of markdown files (`.md`, `.markdown`, `.txt`…) and
+  TextBundles (`text.*` plus `assets/`; `org.textbundle.package` is an imported type in the Mac's Info.plist so the
+  panel offers a bundle as one file) in the shelf's open folder. `NoteImport` (FoolscapStore) reads the file
+  (CRLF made `\n`, a BOM dropped), heads it `# Title` when its first line is no level-one heading, copies every
+  picture whose relative link names a file that is there (and a TextBundle's plain links into `assets/`) into
+  `Attachments/misc/` under a sanitised, deduplicated name, and writes the links relative to the note
+  (`NotebookLibrary.importNote`); web addresses, missing files and code blocks are left alone, and the file read is
+  never changed. `ReferenceSection.importNote(from:)` takes the file's name as the title, "Recipes 2" on a clash.
+  Not done: `.textpack` (a zipped bundle), and the phone (no menu bar; a `fileImporter` would be the way in).

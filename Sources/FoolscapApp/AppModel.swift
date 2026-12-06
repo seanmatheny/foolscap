@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import FoolscapCore
 import FoolscapStore
 import FoolscapUI
@@ -467,6 +468,46 @@ final class AppModel: AppModelCore {
         }
         rewireSections()
     }
+
+    /// File ▸ Import into Reference…: markdown files or TextBundles become notes in the
+    /// Reference folder that is open (the top shelf otherwise). One is opened; several
+    /// are left on the shelf. The files chosen are not changed.
+    func importIntoReference() {
+        guard let reference = referenceSection else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import into Reference"
+        panel.prompt = "Import"
+        panel.message = "Markdown files or TextBundles become Reference notes, with their pictures copied in."
+        panel.allowedContentTypes = Self.importableTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.treatsFilePackagesAsDirectories = false
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls.filter(NoteImport.canImport)
+        guard !urls.isEmpty else { return }
+        selectedSectionID = ReferenceSection.sectionID
+        Task {
+            var failures: [String] = []
+            for url in urls {
+                do { try await reference.importNote(from: url, opening: urls.count == 1) }
+                catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            if urls.count > 1 { reference.showShelf() }
+            guard !failures.isEmpty else { return }
+            let alert = NSAlert()
+            alert.messageText = failures.count == 1 ? "A file could not be imported" : "\(failures.count) files could not be imported"
+            alert.informativeText = failures.joined(separator: "\n")
+            alert.runModal()
+        }
+    }
+
+    /// Markdown under its several names, plain text, and the TextBundle package
+    /// (declared in Info.plist, so the panel offers a bundle as one file).
+    private static let importableTypes: [UTType] = {
+        var types: [UTType] = [.plainText, UTType(importedAs: "org.textbundle.package", conformingTo: .package)]
+        for ext in NoteImport.markdownExtensions { if let t = UTType(filenameExtension: ext) { types.append(t) } }
+        return types
+    }()
 
     func registerHotKeys() {
         GlobalHotKey.shared.register(name: HotKeyPreferences.quickTaskName, combo: HotKeyPreferences.quickTask) { [weak self] in

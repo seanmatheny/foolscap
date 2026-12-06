@@ -397,6 +397,28 @@ public final class ReferenceSection: NotebookSection {
         return path
     }
 
+    /// Make a note of a markdown file or a TextBundle, in the open folder, titled with the
+    /// file's name ("Recipes 2" when "Recipes" is there already), its pictures copied into
+    /// the notebook; `opening` opens it. The file itself is left as it was.
+    @discardableResult
+    public func importNote(from url: URL, opening: Bool = true) async throws -> String {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        var source = try NoteImport.read(url)
+        var title = source.title, n = 2
+        var name: String
+        while true {
+            do { name = try fileName(forTitle: title, in: folder); break }
+            catch ReferenceError.exists { title = "\(source.title) \(n)"; n += 1 }
+        }
+        source.title = ReferenceNote.title(forKey: name)
+        let path = NotesFolder.referenceDirectoryName + "/" + ReferenceFolder.join(folder, name)
+        try await library.importNote(source, atRelativePath: path)
+        await reload()
+        if opening { open(path: path) }
+        return path
+    }
+
     /// Rename a note's file; its cover goes with it, and a cover it never had chosen
     /// keeps the cloth and pattern its old title gave it (only the monogram follows).
     public func rename(_ note: ReferenceNote, to title: String) async throws {

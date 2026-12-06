@@ -77,6 +77,7 @@ struct FoolscapApp: App {
         .commands {
             CommandGroup(after: .importExport) {
                 Button("Export Notes…") { model.showExport = true }.keyboardShortcut("e", modifiers: [.command, .shift])
+                Button("Import into Reference…") { model.importIntoReference() }.disabled(model.referenceSection == nil)
                 Divider()
                 Button("Back Up Now…") { if let b = model.backup { BackupCommands.backUpNow(b) } }.disabled(model.backup == nil)
                 Button("Restore from Backup…") { if let b = model.backup { BackupCommands.restore(b) } }.disabled(model.backup == nil)
