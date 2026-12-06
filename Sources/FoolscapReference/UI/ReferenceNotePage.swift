@@ -34,6 +34,7 @@ struct ReferenceNotePage: View {
                 NoteChangeBanners(document: document, compact: compact)
             }
         }
+        .foregroundStyle(theme.ink.color)
         .task(id: "\(path)/\(section.library.generation)") {
             let library = section.library
             let doc = library.document(atRelativePath: path)

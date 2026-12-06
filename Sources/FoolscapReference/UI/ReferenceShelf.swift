@@ -102,6 +102,10 @@ struct ReferenceShelf: View {
                 }
             }
         }
+        // The ink goes on the shelf, inside the alert's anchor: an alert's text field takes
+        // the foreground style it is attached under, and a light theme's ink is unreadable
+        // in a dark system alert.
+        .foregroundStyle(theme.ink.color)
         .alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
             TextField(prompt?.isFolder == true ? "Name" : "Title", text: $promptText)
             Button(prompt?.action ?? "OK") { commitPrompt() }

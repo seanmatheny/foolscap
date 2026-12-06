@@ -24,7 +24,9 @@ struct ReferencePage: View {
         }
         .animation(.easeInOut(duration: 0.22), value: section.mode)
         .animation(.easeInOut(duration: 0.18), value: section.folder)
-        .foregroundStyle(theme.ink.color)
+        // No `.foregroundStyle(theme.ink)` here: the shelf's name alert would inherit it, and
+        // its text field drew a light theme's dark ink on a dark system alert. Each page
+        // sets the ink on its own content instead.
         .task { await section.reload() }
         .onAppear { section.isShown = true }
         .onDisappear { section.isShown = false }
