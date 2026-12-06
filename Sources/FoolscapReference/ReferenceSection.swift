@@ -128,6 +128,8 @@ public final class ReferenceSection: NotebookSection {
     public private(set) var choices: [String: CoverChoice] = [:]
     /// Whether the folder has been listed once (the shelf says nothing until then).
     public private(set) var hasLoaded = false
+    /// Whether the tab's page is on screen (`ReferencePage` sets it).
+    @ObservationIgnored var isShown = false
     public var lastError: String?
     public var sort: ReferenceSort {
         didSet { defaults.set(sort.rawValue, forKey: ReferenceSort.key) }
@@ -170,8 +172,14 @@ public final class ReferenceSection: NotebookSection {
     public func start() {
         guard listener == nil else { return }
         let stream = library.folderChanges
+        // Every save anywhere yields here; while the tab is hidden the shelf is not
+        // re-listed (a walk of Reference/ and a coordinated read of the sidecar each
+        // time), since the page reloads as it appears.
         listener = Task { [weak self] in
-            for await _ in stream { self?.scheduleReload() }
+            for await _ in stream {
+                guard let self, self.isShown || !self.hasLoaded else { continue }
+                self.scheduleReload()
+            }
         }
         scheduleReload()
     }

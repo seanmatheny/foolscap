@@ -329,6 +329,7 @@ final class AppModel: AppModelCore {
     override func sectionSelectionChanged(from old: String) {
         if old == SecretsSection.sectionID, selectedSectionID != old { secretsSection?.didLeaveTab() }
         if old == ReferenceSection.sectionID, selectedSectionID != old { referenceSection?.didLeaveTab() }
+        if old == ScribeSection.sectionID, selectedSectionID != old { (section(id: old) as? ScribeSection)?.didLeaveTab() }
         if selectedSectionID == SecretsSection.sectionID, selectedSectionID != old { secretsSection?.didEnterTab() }
         // Going somewhere (a tab, the Go menu, a search result) turns the flyleaf away.
         if flyleafPresented { flyleafPresented = false }

@@ -259,6 +259,10 @@ public final class PageTurnWindow: NSWindow {
         animator = nil
         notebook?.removeChildWindow(self)
         orderOut(nil)
+        // Closed, not only ordered out, so AppKit lets go of the window and its
+        // window-sized Metal drawables (a turn makes a fresh window each time).
+        contentView = nil
+        close()
         Self.playing.removeAll { $0 === self }
     }
 }

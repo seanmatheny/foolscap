@@ -13,10 +13,12 @@ public final class LinkPreviewCache {
     private var queue: [URL] = []
     private var active = 0
     private let maxConcurrent = 2
-    /// The last few dozen previews; the plists on disk hold the rest.
+    /// The last few dozen previews, costed by their archived size (most of it the
+    /// page's image, ~85 KB a card); the plists on disk hold the rest.
     private let memory: NSCache<NSString, LPLinkMetadata> = {
         let cache = NSCache<NSString, LPLinkMetadata>()
         cache.countLimit = 64
+        cache.totalCostLimit = 4 << 20
         return cache
     }()
 
@@ -39,7 +41,7 @@ public final class LinkPreviewCache {
         if let m = memory.object(forKey: k as NSString) { return m }
         guard let data = try? Data(contentsOf: file(url)),
               let m = try? NSKeyedUnarchiver.unarchivedObject(ofClass: LPLinkMetadata.self, from: data) else { return nil }
-        memory.setObject(m, forKey: k as NSString)
+        memory.setObject(m, forKey: k as NSString, cost: data.count)
         return m
     }
 
@@ -75,10 +77,9 @@ public final class LinkPreviewCache {
         active -= 1
         let k = key(url)
         if let metadata {
-            memory.setObject(metadata, forKey: k as NSString)
-            if let data = try? NSKeyedArchiver.archivedData(withRootObject: metadata, requiringSecureCoding: true) {
-                try? data.write(to: file(url), options: .atomic)
-            }
+            let data = try? NSKeyedArchiver.archivedData(withRootObject: metadata, requiringSecureCoding: true)
+            memory.setObject(metadata, forKey: k as NSString, cost: data?.count ?? 0)
+            if let data { try? data.write(to: file(url), options: .atomic) }
             try? FileManager.default.removeItem(at: failureFile(url))
         } else {
             try? Data().write(to: failureFile(url))

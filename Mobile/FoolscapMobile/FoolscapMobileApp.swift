@@ -232,6 +232,7 @@ final class PhoneModel: AppModelCore {
         if old == SecretsSection.sectionID, selectedSectionID != old { secretsSection?.didLeaveTab() }
         if selectedSectionID == SecretsSection.sectionID, selectedSectionID != old { secretsSection?.didEnterTab() }
         if old == ReferenceSection.sectionID, selectedSectionID != old { referenceSection?.didLeaveTab() }
+        if old == ScribeSection.sectionID, selectedSectionID != old { scribeSection?.didLeaveTab() }
         // Going somewhere turns the flyleaf away.
         if flyleafPresented { flyleafPresented = false }
     }

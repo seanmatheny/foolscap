@@ -95,7 +95,9 @@ public final class NotebookLibrary {
 
     /// A stream that yields whenever notes or tasks may have changed.
     public var changes: AsyncStream<Void> {
-        AsyncStream { continuation in
+        // Events carry nothing, so a listener still busy with the last one needs only
+        // one more: a burst of saves coalesces instead of queueing a reload each.
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let id = UUID()
             changeContinuations[id] = continuation
             continuation.onTermination = { [weak self] _ in
@@ -108,7 +110,7 @@ public final class NotebookLibrary {
     /// or not: every `changes` event plus each external change the watcher reports (a
     /// sidecar the other device wrote changes no note, so `changes` stays quiet for it).
     public var folderChanges: AsyncStream<Void> {
-        AsyncStream { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let id = UUID()
             folderContinuations[id] = continuation
             continuation.onTermination = { [weak self] _ in
@@ -683,6 +685,7 @@ final class NoteWriter: Sendable {
     private static func perform(_ snapshots: [SaveSnapshot], presenter: FolderWatcher?, index: SearchIndex) -> [Outcome] {
         snapshots.map { s in
             do {
+                presenter?.noteOwnWrite()
                 try FileIO.write(s.data, to: s.url, presenter: presenter)
             } catch {
                 return .failed(error.localizedDescription)

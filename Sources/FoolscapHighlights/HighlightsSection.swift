@@ -337,29 +337,42 @@ public final class HighlightsSection: NotebookSection {
     // MARK: Data
 
     /// Coalesce bursts of change notifications.
+    /// Every save anywhere in the notebook lands here: the table is re-read only when
+    /// a book file's indexed hash changed (`notesStamp`), not for a keystroke in a
+    /// daily note.
     private func scheduleReload() {
         reloadTask?.cancel()
         reloadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            await self?.reload()
+            guard !Task.isCancelled, let self else { return }
+            let index = self.library.index
+            let stamp = await Task.detached(priority: .utility) { try? index.notesStamp(under: "Highlights/") }.value
+            guard !Task.isCancelled, stamp == nil || stamp != self.loadedStamp else { return }
+            await self.reload()
         }
     }
 
+    /// The `notesStamp` of `Highlights/` the last reload read.
+    @ObservationIgnored private var loadedStamp: String?
+
     public func reload() async {
         let index = library.index
-        let (items, books) = await Task.detached(priority: .userInitiated) {
-            ((try? index.highlights()) ?? [], (try? index.highlightBooks()) ?? [])
+        let (items, books, stamp) = await Task.detached(priority: .userInitiated) {
+            ((try? index.highlights()) ?? [], (try? index.highlightBooks()) ?? [], try? index.notesStamp(under: "Highlights/"))
         }.value
-        self.items = items
-        refreshSearch()
+        loadedStamp = stamp
+        // Assigning an equal value still notifies observers and re-renders the page.
+        if items != self.items {
+            self.items = items
+            refreshSearch()
+        }
         var seen = Set<String>()
         let shelf = books.filter { seen.insert($0.path).inserted }
         // Every save in the notebook lands here: the covers are stat-ed and warmed only
         // when the shelf changed, or for books still without one (the importer can
         // write a cover on a pass that adds no highlight).
         let shelfChanged = shelf != self.books
-        self.books = shelf
+        if shelfChanged { self.books = shelf }
         let folder = library.folder
         let known = coverURLs
         let paths = shelf.map(\.path).filter { shelfChanged || known[$0] == nil }
@@ -582,7 +595,9 @@ final class KindleWatcher {
     }
 
     func start() {
-        stop()
+        // Only the source: a reopen after the database was replaced must not cancel the
+        // import its replacement already asked for (it did, so that change was never read).
+        closeSource()
         let fd = open(url.path, O_EVTONLY)
         guard fd >= 0 else { scheduleReopen(); return }
         let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .attrib, .delete, .rename], queue: .main)
@@ -590,7 +605,7 @@ final class KindleWatcher {
             guard let self else { return }
             let events = s.data
             if events.contains(.delete) || events.contains(.rename) {
-                self.stop()
+                self.closeSource()
                 self.scheduleReopen()
             }
             self.changed()
@@ -601,10 +616,14 @@ final class KindleWatcher {
     }
 
     func stop() {
-        source?.cancel()
-        source = nil
+        closeSource()
         debounce?.cancel(); debounce = nil
         reopen?.cancel(); reopen = nil
+    }
+
+    private func closeSource() {
+        source?.cancel()
+        source = nil
     }
 
     /// The Kindle app writes in bursts while it syncs: wait for quiet.

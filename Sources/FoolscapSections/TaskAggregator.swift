@@ -46,10 +46,14 @@ public final class TaskAggregator {
         for p in providers {
             do { all += try await p.tasks() } catch { self.error = error.localizedDescription }
         }
+        // Every save reloads; an equal assignment would still re-render the Tasks tab
+        // and the Today panel hosted in the daily note's editor.
+        guard all != tasks else { return }
         tasks = all
         var counts: [String: Int] = [:]
         for t in all { for tag in t.tags { counts[tag, default: 0] += 1 } }
-        tags = counts.keys.sorted { (counts[$0]!, $1) > (counts[$1]!, $0) }
+        let sorted = counts.keys.sorted { (counts[$0]!, $1) > (counts[$1]!, $0) }
+        if sorted != tags { tags = sorted }
     }
 
     /// Every tag known anywhere: task tags (most used) first, then the given

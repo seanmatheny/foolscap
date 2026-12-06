@@ -33,6 +33,8 @@ import Foundation
         try FileManager.default.createDirectory(at: support.appendingPathComponent("Scribe/OCR"), withIntermediateDirectories: true)
         try "{}".write(to: support.appendingPathComponent("Scribe/state.json"), atomically: true, encoding: .utf8)
         try "x".write(to: support.appendingPathComponent("index-abc.sqlite"), atomically: true, encoding: .utf8)   // never included
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("Scribe/Models/qwen"), withIntermediateDirectories: true)
+        try "weights".write(to: support.appendingPathComponent("Scribe/Models/qwen/model.safetensors"), atomically: true, encoding: .utf8)   // a download, never included
         let prefs = try PropertyListSerialization.data(fromPropertyList: ["themeID": "kraft"], format: .xml, options: 0)
 
         let zip = FileManager.default.temporaryDirectory.appendingPathComponent("foolscap-\(UUID().uuidString).zip")
@@ -54,6 +56,11 @@ import Foundation
         #expect(!fm.fileExists(atPath: contents.notebook.appendingPathComponent("Daily/.2026-09-19.md.icloud").path))
         #expect(fm.fileExists(atPath: contents.support!.appendingPathComponent("Scribe/state.json").path))
         #expect(!fm.fileExists(atPath: contents.support!.appendingPathComponent("index-abc.sqlite").path))
+        #expect(!fm.fileExists(atPath: contents.support!.appendingPathComponent("Scribe/Models").path))
+        // A restore replaces Scribe/ but keeps the model that was downloaded here.
+        try BackupArchive.installSupport(from: contents, into: support)
+        #expect(fm.fileExists(atPath: support.appendingPathComponent("Scribe/state.json").path))
+        #expect(fm.fileExists(atPath: support.appendingPathComponent("Scribe/Models/qwen/model.safetensors").path))
         #expect(contents.indexFile != nil)
         let restoredPrefs = try PropertyListSerialization.propertyList(from: contents.preferencesPlist!, format: nil) as? [String: Any]
         #expect(restoredPrefs?["themeID"] as? String == "kraft")

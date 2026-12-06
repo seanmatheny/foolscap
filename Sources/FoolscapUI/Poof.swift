@@ -77,6 +77,7 @@ final class PoofWindow: NSWindow {
     private func finish() {
         notebook?.removeChildWindow(self)
         orderOut(nil)
+        close()
         Self.playing.removeAll { $0 === self }
     }
 }

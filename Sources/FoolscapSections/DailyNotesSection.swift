@@ -67,8 +67,10 @@ final class DailyNotesTaskProvider: TaskProvider {
         }
     }
 
+    /// Reads the index as the last save left it. It used to save first, which, with
+    /// the aggregator reloading 120 ms after every save, turned typing after an autosave
+    /// into a save every 120 ms; the Tasks tab saves itself as it appears.
     func tasks() async throws -> [TaskItem] {
-        await library.save()
         let index = library.index, id = self.id
         return try await Task.detached(priority: .userInitiated) { try index.tasks(provider: id) }.value
     }

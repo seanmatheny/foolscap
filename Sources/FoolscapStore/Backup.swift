@@ -47,6 +47,11 @@ public enum BackupArchive {
     public static let indexPath = "Index/index.sqlite"
     public static let supportDirectory = "Support"
     public static let preferencesName = "Preferences.plist"
+    /// Paths under Application Support/Foolscap that are downloads, not state: the
+    /// handwriting model (5.4 GB) is fetched again from Settings. Backups leave them
+    /// out (until 0.33.1 every weekly zip carried the model, 5.1 GB each) and restores
+    /// keep the local copy.
+    public static let supportExclusions = ["Scribe/Models"]
 
     /// Write a backup of the given pieces to `destination` (a `.zip`).
     /// Runs synchronously; call it off the main actor.
@@ -80,9 +85,10 @@ public enum BackupArchive {
         var includesSupport = false
         if let supportDirectory, fm.fileExists(atPath: supportDirectory.path) {
             let dest = staging.appendingPathComponent(Self.supportDirectory, isDirectory: true)
+            let excludedPaths = Set(supportExclusions.map { supportDirectory.appendingPathComponent($0).path })
             try copyTree(from: supportDirectory, to: dest) { url in
                 let name = url.lastPathComponent
-                return name.hasPrefix(".") || name.contains(".sqlite") || name == "Backups"
+                return name.hasPrefix(".") || name.contains(".sqlite") || name == "Backups" || excludedPaths.contains(url.path)
             }
             includesSupport = true
         }
@@ -187,10 +193,37 @@ public enum BackupArchive {
         guard let source = contents.support else { return }
         let fm = FileManager.default
         try fm.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+        // The excluded downloads are set aside while their top-level folder is
+        // replaced, then put back over whatever the backup carried there.
+        let parked = fm.temporaryDirectory.appendingPathComponent("foolscap-restore-keep-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: parked) }
         for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             let dest = supportDirectory.appendingPathComponent(item.lastPathComponent)
-            try? fm.removeItem(at: dest)
-            try fm.copyItem(at: item, to: dest)
+            let kept = supportExclusions.filter { $0.split(separator: "/").first.map(String.init) == item.lastPathComponent }
+            var setAside: [(local: URL, parkedAt: URL)] = []
+            for rel in kept {
+                let local = supportDirectory.appendingPathComponent(rel)
+                guard fm.fileExists(atPath: local.path) else { continue }
+                let parkedAt = parked.appendingPathComponent(rel)
+                try fm.createDirectory(at: parkedAt.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: local, to: parkedAt)
+                setAside.append((local, parkedAt))
+            }
+            let putBack = {
+                for (local, parkedAt) in setAside {
+                    try? fm.removeItem(at: local)
+                    try? fm.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.moveItem(at: parkedAt, to: local)
+                }
+            }
+            do {
+                try? fm.removeItem(at: dest)
+                try fm.copyItem(at: item, to: dest)
+            } catch {
+                putBack()
+                throw error
+            }
+            putBack()
         }
     }
 

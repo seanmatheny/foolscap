@@ -120,7 +120,30 @@ public final class SearchIndex: Sendable {
             // Book files already indexed are re-read on the next scan, so their locations land.
             try db.execute(sql: "UPDATE notes SET hash = '' WHERE path LIKE 'Highlights/%'")
         }
+        migrator.registerMigration("v7-child-indexes") { db in
+            // Cascaded deletes (every re-indexed note's tasks, every re-read book's
+            // highlights) scanned these tables whole without them.
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS task_tags_task_id ON task_tags(task_id)")
+            try db.execute(sql: "CREATE INDEX IF NOT EXISTS highlight_tags_highlight_id ON highlight_tags(highlight_id)")
+        }
         try migrator.migrate(db)
+    }
+
+    /// What the indexed files under a folder are as of now (their paths and content
+    /// hashes): a listener compares it with the last one before re-reading a table,
+    /// since a save anywhere in the notebook reaches every listener.
+    public func notesStamp(under prefix: String) throws -> String {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT path || ':' || hash FROM notes WHERE path LIKE ? ORDER BY path",
+                                arguments: [prefix + "%"]).joined(separator: "|")
+        }
+    }
+
+    /// The titles of the tasks in one status, without their tags or sources.
+    public func taskTitles(status: TaskStatus) throws -> [String] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT title FROM tasks WHERE status = ? ORDER BY path, line", arguments: [status.rawValue])
+        }
     }
 
     // MARK: - Backup

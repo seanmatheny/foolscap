@@ -128,6 +128,7 @@ public final class SecretsSection: NotebookSection {
         form = nil
         revealed = []
         copiedKey = nil
+        ConcealedPasteboard.clearIfOurs()
         lockedAt = Date()
     }
 

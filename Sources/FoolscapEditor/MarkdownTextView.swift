@@ -416,7 +416,11 @@ public final class MarkdownTextView: NSTextView {
         }
     }
 
-    @objc private func tagListContextMoved() { if tagPopup.isVisible { updateTagList(open: false) } }
+    @objc private func tagListContextMoved() {
+        if tagPopup.isVisible { updateTagList(open: false) }
+        // `layout()` does not run on a scroll: pictures coming near decode, far ones let go.
+        overlays.cullDistantPictures()
+    }
     @objc private func tagListContextLost() {
         hideTagList()
         overlays.focusChanged()
@@ -432,6 +436,12 @@ public final class MarkdownTextView: NSTextView {
     public override func beginDocument() {
         overlays.finishDecodingNow()
         super.beginDocument()
+    }
+
+    public override func endDocument() {
+        super.endDocument()
+        overlays.holdsEveryPicture = false
+        overlays.cullDistantPictures()
     }
 
     // MARK: Header

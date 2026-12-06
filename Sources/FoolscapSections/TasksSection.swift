@@ -134,7 +134,7 @@ struct TasksPage: View {
         // ⌘Return in the new-task field files the task straight into Today.
         .addsToTodayOnCommandReturn(while: newTaskFocused) { submit(today: true) }
         .onChange(of: section.selectedTags) { _, _ in clearSelection() }
-        .task { await section.aggregator.reload(); section.refreshKnownTags() }
+        .task { await section.library.save(); await section.aggregator.reload(); section.refreshKnownTags() }
         .onChange(of: section.library.knownTags) { _, _ in section.refreshKnownTags() }
         .onChange(of: section.aggregator.tags) { _, _ in section.refreshKnownTags() }
     }

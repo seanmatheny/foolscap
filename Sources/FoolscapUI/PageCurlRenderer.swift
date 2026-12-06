@@ -190,7 +190,8 @@ final class PageCurlAnimator: NSObject, CAMetalDisplayLinkDelegate, @unchecked S
 
     private let pipeline: PageCurlRenderer.Pipeline
     private let layer: CAMetalLayer
-    private let image: CGImage
+    /// Dropped once the texture is made: the photograph is ~28 MB and the texture holds its pixels.
+    private var image: CGImage?
     private let frame: Frame
     private let lock = NSLock()
     private var cancelled = false
@@ -223,7 +224,17 @@ final class PageCurlAnimator: NSObject, CAMetalDisplayLinkDelegate, @unchecked S
         let begun = CACurrentMediaTime()
         // Without leave to read the window the window server hands back an empty image:
         // then there is nothing to curl and the page simply changes underneath.
-        guard Self.hasContent(image), let texture = Self.makeTexture(from: image, pipeline: pipeline) else {
+        // One copy of the bytes for both the check and the texture (`dataProvider.data`
+        // copies the whole photograph each time it is asked).
+        // In a closure, so the photograph and its bytes are let go before the turn runs.
+        let made: MTLTexture? = { [pipeline] in
+            guard let image = self.image else { return nil }
+            self.image = nil
+            let data = image.bitsPerPixel == 32 ? image.dataProvider?.data : nil
+            guard Self.hasContent(image, data: data) else { return nil }
+            return Self.makeTexture(from: image, data: data, pipeline: pipeline)
+        }()
+        guard let texture = made else {
             if pageTurnLogging { NSLog("Foolscap turn: empty photograph, no curl") }
             return
         }
@@ -307,8 +318,8 @@ final class PageCurlAnimator: NSObject, CAMetalDisplayLinkDelegate, @unchecked S
 
     /// A page always has something in the middle; an all-zero photograph is the
     /// window server refusing. Reads the bytes, so it runs here, not on the main thread.
-    private static func hasContent(_ image: CGImage) -> Bool {
-        guard image.bitsPerPixel == 32, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return true }
+    private static func hasContent(_ image: CGImage, data: CFData?) -> Bool {
+        guard image.bitsPerPixel == 32, let data, let bytes = CFDataGetBytePtr(data) else { return true }
         let length = CFDataGetLength(data)
         for (fx, fy) in [(0.5, 0.5), (0.2, 0.2), (0.8, 0.8)] {
             let offset = Int(Double(image.height) * fy) * image.bytesPerRow + Int(Double(image.width) * fx) * 4
@@ -321,7 +332,7 @@ final class PageCurlAnimator: NSObject, CAMetalDisplayLinkDelegate, @unchecked S
     /// The photograph as a texture. Its bytes go straight in when they are
     /// 32-bit premultiplied in either byte order (the window server's and the
     /// bitmap cache's formats); anything else goes through the texture loader.
-    private static func makeTexture(from image: CGImage, pipeline: PageCurlRenderer.Pipeline) -> MTLTexture? {
+    private static func makeTexture(from image: CGImage, data: CFData?, pipeline: PageCurlRenderer.Pipeline) -> MTLTexture? {
         let little = image.bitmapInfo.contains(.byteOrder32Little)
         let format: MTLPixelFormat?
         switch (image.alphaInfo, little) {
@@ -329,7 +340,7 @@ final class PageCurlAnimator: NSObject, CAMetalDisplayLinkDelegate, @unchecked S
         case (.premultipliedLast, false), (.noneSkipLast, false): format = .rgba8Unorm
         default: format = nil
         }
-        if image.bitsPerPixel == 32, let format, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+        if image.bitsPerPixel == 32, let format, let data, let bytes = CFDataGetBytePtr(data),
            CFDataGetLength(data) >= image.bytesPerRow * image.height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: image.width, height: image.height, mipmapped: false)
             descriptor.usage = .shaderRead

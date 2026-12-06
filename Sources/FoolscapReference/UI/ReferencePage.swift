@@ -26,6 +26,8 @@ struct ReferencePage: View {
         .animation(.easeInOut(duration: 0.18), value: section.folder)
         .foregroundStyle(theme.ink.color)
         .task { await section.reload() }
+        .onAppear { section.isShown = true }
+        .onDisappear { section.isShown = false }
     }
 }
 

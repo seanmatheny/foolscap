@@ -318,15 +318,25 @@ final class CellBox {
         guard width != self.width else { return }
         self.width = width
         guard string.length > 0 else { height = pitch; return }
-        let content = NSTextContentStorage()
-        content.textStorage = NSTextStorage(attributedString: string)
-        let layout = NSTextLayoutManager()
-        content.addTextLayoutManager(layout)
-        let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        layout.textContainer = container
-        self.content = content
-        self.layout = layout
+        let layout: NSTextLayoutManager
+        if let existing = self.layout, let container = existing.textContainer {
+            // A reused cell in a column that changed width (typing in a squeezed table
+            // changes most columns' widths): the same stack, laid out again, rather than
+            // a new storage, content storage, layout manager and container per cell.
+            container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            existing.invalidateLayout(for: existing.documentRange)
+            layout = existing
+        } else {
+            let content = NSTextContentStorage()
+            content.textStorage = NSTextStorage(attributedString: string)
+            layout = NSTextLayoutManager()
+            content.addTextLayoutManager(layout)
+            let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            layout.textContainer = container
+            self.content = content
+            self.layout = layout
+        }
         var lines = 0
         layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
             lines += fragment.textLineFragments.filter { $0.characterRange.length > 0 }.count

@@ -122,11 +122,19 @@ open class AppModelCore {
     }
 
     /// As the source, write the appearance file when the look changed.
+    /// Every defaults write in the process (a tab switch, a fold, a Scribe page read,
+    /// the window frame) lands in `defaultsChanged`, so the file is written only when
+    /// what it says changed, not read back through file coordination each time.
     public func syncAppearance() {
         guard appearanceRole == .source, let library else { return }
         let settings = AppearanceSettings()
+        let root = library.folder.root
+        if let last = lastWrittenAppearance, last.root == root, last.settings == settings { return }
+        lastWrittenAppearance = (root, settings)
         Task { await library.writeAppearance(settings) }
     }
+
+    @ObservationIgnored private var lastWrittenAppearance: (root: URL, settings: AppearanceSettings)?
 
     /// As a follower, take the look from the file (when there is one). `fontAvailable`
     /// says which families this device has; others fall back to the theme's face.

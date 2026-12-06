@@ -320,7 +320,6 @@ public final class JiraSection: NotebookSection {
             status.isOffline = false
             NSLog("Foolscap Jira: synced, %d issues", report.fetched)
             if let why = report.epicsError { status.lastError = "The epics could not be fetched. \(why)" }
-            if report.resolved > 0 { await library.rescan() }
         } catch JiraClientError.unauthorised {
             guard passID == pass else { return }
             status.isOffline = false
@@ -366,7 +365,6 @@ public final class JiraSection: NotebookSection {
             outcome.value = await engine.pull(issue, site: site)
             guard let self else { return }
             self.state = await engine.state
-            await self.library.rescan()
         }
     }
 
@@ -376,10 +374,8 @@ public final class JiraSection: NotebookSection {
         let engine = engineForSync()
         TaskUndo.manager?.registerUndo(withTarget: self) { $0.pull(issue) }
         TaskUndo.manager?.setActionName("Send \(issue.key) back to To do")
-        Task { [weak self] in
-            guard await engine.park(issue), let self else { return }
-            await self.library.rescan()
-        }
+        // The sink's write saves through the library, which indexes and notifies.
+        Task { _ = await engine.park(issue) }
     }
 
     /// Undoing a sun that wrote the task line: the line and the ledger entry go.
@@ -390,7 +386,6 @@ public final class JiraSection: NotebookSection {
             _ = await engine.unpull(issue)
             guard let self else { return }
             self.state = await engine.state
-            await self.library.rescan()
         }
     }
 
@@ -417,12 +412,14 @@ public final class JiraSection: NotebookSection {
         }
     }
 
-    /// Re-read which tasks are in Today (done for every library change while started).
+    /// Re-read which tasks are in Today (done for every library change while started):
+    /// the titles alone, and assigned only when they changed, since every save lands here.
     public func reloadToday() async {
         let index = library.index
-        todayTitles = await Task.detached(priority: .utility) {
-            ((try? index.tasks()) ?? []).filter { $0.status == .today }.map(\.title)
+        let titles = await Task.detached(priority: .utility) {
+            (try? index.taskTitles(status: .today)) ?? []
         }.value
+        if titles != todayTitles { todayTitles = titles }
     }
 
     // MARK: Writes
@@ -473,9 +470,6 @@ public final class JiraSection: NotebookSection {
     public func setStatus(_ issue: JiraIssue, to transition: JiraTransition) -> Task<Bool, Never> {
         let task = write(key: issue.key, phase: "Moving \(issue.key) to \(transition.toStatusName)…") { engine, credentials in
             try await engine.setStatus(issue, to: transition, credentials)
-        }
-        if transition.toCategory == .done, isPulled(issue) {
-            Task { [weak self] in if await task.value { await self?.library.rescan() } }
         }
         return task
     }

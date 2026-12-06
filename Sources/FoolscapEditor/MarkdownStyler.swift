@@ -396,13 +396,19 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             let fenceNow = fenceLineCount(newMap)
             let touchesFence = touchesFenceLine(newMap, range: paragraphRange) || touchesFenceLine(blockMap, range: NSRange(location: paragraphRange.location, length: max(0, paragraphRange.length - delta)))
             let tableRestyle = tableChange(from: blockMap, to: newMap, edited: paragraphRange)
+            let lineDelta = newMap.lines.count - blockMap.lines.count
             blockMap = newMap
             if let first = newMap.line(at: paragraphRange.location) {
                 let last = newMap.line(at: max(paragraphRange.location, paragraphRange.location + paragraphRange.length - 1))?.index ?? first.index
                 for i in first.index...max(first.index, last) { editedLines.insert(i) }
             }
             // Folded sections move with the text above them: their lines are re-hidden after every edit.
-            let hiddenBefore = hiddenLines
+            // Numbered as after the edit: a Return or a joined line above a fold moves its hidden
+            // lines along without changing them (their hidden attributes travel with their
+            // characters), which must not count as a change and restyle the rest of the note.
+            let editedLine = newMap.line(at: paragraphRange.location)?.index ?? 0
+            let hiddenBefore = lineDelta == 0 ? hiddenLines
+                : Set(hiddenLines.map { $0 > editedLine ? $0 + lineDelta : $0 })
             recomputeHidden()
             // Text written into a folded section opens it: Return at the end of a folded heading
             // puts the new line inside the section, and typing there went on unseen.

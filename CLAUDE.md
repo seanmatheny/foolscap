@@ -99,8 +99,11 @@
 - Note pictures are decoded at the size they are shown (column width or 320 pt tall ×
   backing scale), never at the 1800 px the layout assumes; `OverlayController.naturalSize`
   (from the header) places them, `decodeIfNeeded` re-decodes larger when a picture is dragged
-  or the window widens, printing decodes at full size. The shared cache holds `DecodedImage`
-  (image + pixels covered).
+  or the window widens, printing decodes at full size (kept out of the shared cache, `decoded(cache: false)`). The shared
+  cache holds `DecodedImage` (image + pixels covered). Pictures more than two screens from view
+  drop their bitmaps (`cullDistantPictures`, on reposition and the clip view's bounds changes;
+  0.33.1) and take them back from the cache or a decode on the way back; `holdsEveryPicture`
+  keeps them all while printing.
 - `NotebookLibrary.releaseDocuments` runs after every save and drops only saved documents the
   table alone references (`isKnownUniquelyReferenced`): hold the `NoteDocument` across an edit
   and its save, never re-fetch it between the two. `NoteDocument.blockMap` is scanned on demand
@@ -457,7 +460,9 @@
   fields use `TagCompletionRow` chips.
 - Backups (`FoolscapStore/Backup.swift`) are zips made with `/usr/bin/ditto`:
   `manifest.json`, `Notebook/`, `Index/index.sqlite` (SQLite online backup API),
-  `Support/` (Application Support/Foolscap minus indexes) and `Preferences.plist`.
+  `Support/` (Application Support/Foolscap minus indexes and `BackupArchive.supportExclusions`,
+  i.e. the 5.4 GB `Scribe/Models`, which a restore keeps in place; until 0.33.1 every zip
+  carried it) and `Preferences.plist`.
   Restoring goes through `NotebookLibrary.suspendForRestore`/`resumeAfterRestore`,
   which bumps `generation` so editors keyed on it drop their stale text storage.
   URL enumerators return `/private/var` paths while `resolvingSymlinksInPath`

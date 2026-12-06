@@ -428,6 +428,14 @@ public final class ScribeSection: NotebookSection {
     }
     #endif
 
+    /// Leaving the tab gives back its page bitmaps (128 MB of spreads, 96 MB of zoomed
+    /// pages at most) and the open PDF with PDFKit's render caches: an `NSCache` empties
+    /// only at its limit or under system pressure, so they stayed behind the Daily page
+    /// all day. Coming back redraws from the bitmaps cached on disk.
+    public func didLeaveTab() {
+        Task { await renderer.releaseAll() }
+    }
+
     /// Tests: stand in for a sync pass.
     func replaceStateForTesting(_ newState: ScribeState) { apply(newState) }
 

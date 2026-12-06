@@ -75,7 +75,16 @@ public final class JiraCloudClient: JiraClient {
 
     private let session: URLSession
 
-    public init(session: URLSession = .shared) { self.session = session }
+    public init(session: URLSession = JiraCloudClient.uncachedSession) { self.session = session }
+
+    /// Its own session with no URL cache: the shared one stored authenticated issue
+    /// JSON in the app's Cache.db, and nothing fetched is ever read back from it.
+    public static let uncachedSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
 
     // MARK: Requests
 

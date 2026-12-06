@@ -93,6 +93,9 @@ public final class AmazonScribeClient: NSObject, ScribeClient, URLSessionTaskDel
         config.httpAdditionalHeaders = ["User-Agent": Self.userAgent]
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Nothing read from Amazon is reused, so nothing is stored either (the policy
+        // above only stops cached reads; responses still went into the shared cache).
+        config.urlCache = nil
         session = URLSession(configuration: config)
         super.init()
     }

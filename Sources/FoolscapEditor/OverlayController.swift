@@ -397,6 +397,12 @@ final class OverlayController {
         guard let iv = overlay.view as? ResizableImageView, textView.bounds.width > 0 else { return }
         let wanted = pixelsShown(overlay)
         guard iv.decodedPixels < wanted else { return }
+        // Coming back into view: the shared cache may still hold it.
+        if let cached = imageCache.object(forKey: iv.path as NSString), cached.pixels >= wanted {
+            iv.imageView.image = cached.image
+            iv.decodedPixels = cached.pixels
+            return
+        }
         decode(iv.path, pixels: max(wanted, wantedPixels[iv.path] ?? 0))
     }
 
@@ -414,14 +420,18 @@ final class OverlayController {
     /// Printing draws straight away and at the printer's resolution: every picture
     /// not yet decoded at full size is, synchronously.
     func finishDecodingNow() {
+        holdsEveryPicture = true
         for overlay in overlays.values {
             guard let iv = overlay.view as? ResizableImageView, iv.decodedPixels < Self.maxThumbnailPixels else { continue }
             wantedPixels[iv.path] = Self.maxThumbnailPixels
-            decoded(iv.path, Self.thumbnail(fileURL(iv.path), maxPixels: Self.maxThumbnailPixels), refresh: false)
+            decoded(iv.path, Self.thumbnail(fileURL(iv.path), maxPixels: Self.maxThumbnailPixels), refresh: false, cache: false)
         }
     }
 
-    private func decoded(_ path: String, _ thumbnail: Thumbnail?, refresh: Bool) {
+    /// `cache: false` for printing's full-size decodes: they are for the page being
+    /// printed, and in the shared cache they replaced the display-size bitmaps, so the
+    /// next editor on those notes held pictures at 1800 px after a PDF export.
+    private func decoded(_ path: String, _ thumbnail: Thumbnail?, refresh: Bool, cache: Bool = true) {
         decoding.remove(path)
         let waiting = overlays.values.filter { ($0.view as? ResizableImageView)?.path == path }
         guard let thumbnail else {
@@ -441,17 +451,20 @@ final class OverlayController {
         #endif
         // A file smaller than asked for is as sharp as it gets: count the request as covered.
         let pixels = max(CGFloat(max(thumbnail.image.width, thumbnail.image.height)), thumbnail.requested)
-        if (imageCache.object(forKey: path as NSString)?.pixels ?? 0) <= pixels {
+        if cache, (imageCache.object(forKey: path as NSString)?.pixels ?? 0) <= pixels {
             imageCache.setObject(DecodedImage(image: image, size: thumbnail.size, pixels: pixels), forKey: path as NSString,
                                  cost: thumbnail.image.width * thumbnail.image.height * 4)
         }
         imageSizes[path] = thumbnail.size
         var resized = false
+        let near = nearRect()
         for overlay in waiting {
             guard let iv = overlay.view as? ResizableImageView, iv.decodedPixels <= pixels else { continue }
+            if overlay.naturalSize != thumbnail.size { overlay.naturalSize = thumbnail.size; resized = true }
+            // Scrolled far away while it was decoding: the cache has it for the way back.
+            if let near, !overlay.view.frame.intersects(near) { continue }
             iv.imageView.image = image
             iv.decodedPixels = pixels
-            if overlay.naturalSize != thumbnail.size { overlay.naturalSize = thumbnail.size; resized = true }
         }
         if refresh, resized { textView.refreshOverlays() }
         // A larger size was asked for while this one was being decoded.
@@ -528,12 +541,48 @@ final class OverlayController {
             overlay.view.isHidden = false
             let size = overlay.displaySize(availableWidth: width)
             if textView.styler.overlayHeights[overlay.lineIndex] != reserved(for: size.height) { stale = true }
-            if overlay.isImage { decodeIfNeeded(overlay) }
             // Directly under the text line, inside the paragraph spacing reserved for it.
             overlay.view.frame = CGRect(x: textLeft, y: bottom + 4, width: size.width, height: size.height)
         }
+        cullDistantPictures()
         if repositionTables(width: width) { stale = true }
         return stale
+    }
+
+    // MARK: Pictures out of view
+
+    /// Set while printing: every picture keeps its full-size bitmap until the job ends.
+    var holdsEveryPicture = false
+
+    /// The part of the note whose pictures keep their bitmaps: the visible part and two
+    /// screens either way. Nil means all of it (no window yet, or printing).
+    private func nearRect() -> CGRect? {
+        guard !holdsEveryPicture, textView.window != nil else { return nil }
+        #if canImport(AppKit)
+        let visible = textView.visibleRect
+        #else
+        let visible = textView.bounds   // a scroll view's bounds are the part on screen
+        #endif
+        guard visible.height > 0 else { return nil }
+        return visible.insetBy(dx: -visible.width, dy: -2 * visible.height)
+    }
+
+    /// Pictures near the visible part are decoded (or taken from the shared cache);
+    /// those further away let go of their bitmaps, which only the views held: a day of
+    /// forty screenshots kept every one in memory however far up the note it was. The
+    /// layout keeps the header's size, so nothing moves. Runs on every reposition and,
+    /// on the Mac, as the note scrolls.
+    func cullDistantPictures() {
+        let near = nearRect()
+        for overlay in overlays.values where overlay.isImage {
+            guard let iv = overlay.view as? ResizableImageView else { continue }
+            if near == nil || overlay.view.isHidden || overlay.view.frame.intersects(near!) {
+                if !overlay.view.isHidden { decodeIfNeeded(overlay) }
+            } else if iv.imageView.image != nil {
+                iv.imageView.image = nil
+                iv.decodedPixels = 0
+            }
+        }
     }
 
     // MARK: Tables

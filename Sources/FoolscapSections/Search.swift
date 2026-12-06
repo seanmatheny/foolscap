@@ -53,12 +53,15 @@ final class DailyNotesSearchProvider: SearchProvider {
             }
         }
         guard !unopened.isEmpty else { return lines }
-        let read = await Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) {
             unopened.map { item -> (String, Int?) in
                 guard !Task.isCancelled, let data = try? FileIO.read(item.url) else { return (item.path, nil) }
                 return (item.path, search.firstMatchingLine(in: String(decoding: data, as: UTF8.self)))
             }
-        }.value
+        }
+        // A detached task does not inherit cancellation: a query superseded by the next
+        // keystroke went on reading every file until it was handed this.
+        let read = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         for (path, line) in read { lines[path] = line }
         return lines
     }
