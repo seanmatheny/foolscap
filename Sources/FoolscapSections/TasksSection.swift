@@ -196,9 +196,9 @@ struct TasksPage: View {
     private var newTaskPrompt: String {
         if !section.selectedTags.isEmpty {
             let tags = section.selectedTags.map { "#" + $0 }.joined(separator: " ")
-            return compact ? "Add a task tagged \(tags)" : "Add a task tagged \(tags); more #tags, or start with ! for priority"
+            return compact ? "Add a task tagged \(tags)" : "Add a task tagged \(tags); more #tags, ! for priority, ⌘↩ straight into Today"
         }
-        return compact ? "Add a task, #tags, !! for priority" : "Add a task, with #tags; start with !! or !!! to raise its priority"
+        return compact ? "Add a task, #tags, !! for priority" : "Add a task, with #tags; start with !! or !!! to raise its priority; ⌘↩ adds it to Today"
     }
 
     /// Tags of tasks still to do, the penned ones leading in pen order; the chosen

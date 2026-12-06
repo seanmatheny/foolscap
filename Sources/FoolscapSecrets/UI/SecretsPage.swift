@@ -250,7 +250,7 @@ struct SecretsPage: View {
         let shown = section.entriesToShow(for: letters)
         let showsHeadings = section.showsAllLetters || letters.count > 1
         let nothing = shown.allSatisfy { $0.entries.isEmpty } && section.editingID != SecretsSection.newEntryID
-        return VStack(alignment: .leading, spacing: pitch / 2) {
+        return VStack(alignment: .leading, spacing: pitch * 0.75) {
             if section.editingID == SecretsSection.newEntryID { editor }
             ForEach(shown) { under in
                 if showsHeadings, !under.entries.isEmpty {

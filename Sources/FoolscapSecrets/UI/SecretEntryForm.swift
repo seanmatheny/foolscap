@@ -55,8 +55,8 @@ struct SecretEntryForm: View {
         .foregroundStyle(theme.ink.color)
         .tint(theme.accent.color)
         .colorScheme(theme.isDark ? .dark : .light)
-        .background(RoundedRectangle(cornerRadius: 3).fill(theme.secretEditingFill))
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(theme.accent.color.opacity(0.45), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: SecretCardStyle.radius).fill(theme.secretEditingFill))
+        .overlay(RoundedRectangle(cornerRadius: SecretCardStyle.radius).stroke(theme.accent.color.opacity(0.45), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.12), radius: 1.2, y: 1)
         .onAppear {
             // The new card's caret belongs in the title.

@@ -7,6 +7,11 @@ import FoolscapStore
 import FoolscapEditor
 import FoolscapUI
 
+/// Cards, the form and the text editor share one corner.
+enum SecretCardStyle {
+    static let radius: CGFloat = 8
+}
+
 extension NotebookTheme {
     /// Index cards sit a shade lighter than the page (on dark paper, a shade up).
     var secretCardFill: Color {
@@ -20,6 +25,8 @@ extension NotebookTheme {
         return isDark ? Color(.sRGB, red: p.r + 0.04, green: p.g + 0.04, blue: p.b + 0.04, opacity: 1)
             : Color(.sRGB, red: p.r * 0.985, green: p.g * 0.985, blue: p.b * 0.975, opacity: 1)
     }
+    /// The title row's band: a faint wash of the accent, the colour of the rule under it.
+    var secretTitleShade: Color { accent.color.opacity(isDark ? 0.10 : 0.06) }
     func monoFont(_ size: CGFloat) -> Font {
         type.mono.face(size)
     }
@@ -42,6 +49,11 @@ struct SecretCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             titleRow.frame(height: pitch)
+                .background(UnevenRoundedRectangle(topLeadingRadius: SecretCardStyle.radius,
+                                                   bottomLeadingRadius: collapsed ? SecretCardStyle.radius : 0,
+                                                   bottomTrailingRadius: collapsed ? SecretCardStyle.radius : 0,
+                                                   topTrailingRadius: SecretCardStyle.radius)
+                    .fill(theme.secretTitleShade))
             if !collapsed {
                 Rectangle().fill(theme.accent.color.opacity(0.35)).frame(height: 0.8)
                 let fields = entry.fields.filter { !$0.value.isEmpty }
@@ -66,8 +78,8 @@ struct SecretCardView: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 3).fill(theme.secretCardFill))
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(theme.ink.color.opacity(hovering ? 0.22 : 0.13), lineWidth: 0.6))
+        .background(RoundedRectangle(cornerRadius: SecretCardStyle.radius).fill(theme.secretCardFill))
+        .overlay(RoundedRectangle(cornerRadius: SecretCardStyle.radius).stroke(theme.ink.color.opacity(hovering ? 0.22 : 0.13), lineWidth: 0.6))
         .shadow(color: .black.opacity(0.12), radius: 1.2, y: 1)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
@@ -325,8 +337,8 @@ struct SecretEntryEditor: View {
                     .padding(.horizontal, 14).padding(.bottom, 6)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 3).fill(theme.secretEditingFill))
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(theme.accent.color.opacity(0.45), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: SecretCardStyle.radius).fill(theme.secretEditingFill))
+        .overlay(RoundedRectangle(cornerRadius: SecretCardStyle.radius).stroke(theme.accent.color.opacity(0.45), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.12), radius: 1.2, y: 1)
         .onAppear {
             // A new card's caret belongs after "## ", where the title goes.
