@@ -616,6 +616,22 @@
   book, `Book.hiddenPruned`, telling them from reader-hidden blocks by their missing ledger
   entry). `hidden` on a meta line is now only the reader's own flag. The day's picks (seeded by the date, favourites ×3, hidden never,
   recent ×0.25, distinct books) are pinned in `daily.json`.
+- Fragmented Kindle highlights (2026-12-06): a passage sometimes arrives as several highlights that
+  touch (1–2 positions apart) or lose a few words between them. `Tools/kindle-merge-fragments.py`
+  lists them (no flag: a dry run; `--list` each group) and with `--apply` merges them in the Kindle
+  app itself, the one place Foolscap writes to the Kindle's data: into `local_edit`, the app's
+  outgoing queue in `ksdk_annotation_v1.db`, exactly the rows the app writes for a merge made by
+  hand (the first piece action 1, dirty 1, its end stretched, payload `created_time`/`last_modified`
+  the moment of the merge; every other piece action 3, dirty 0). Kindle must be quit (the script
+  refuses otherwise, and backs the database up to Application Support/Foolscap/KindleMergeBackups
+  with the groups' original rows as JSON); on its next launch it drains the queue in seconds into
+  `server_view` and the book's `delta_sync_tokens` entry advances. A hand merge sat in the queue
+  until Kindle quit. 100 groups went this way that day (Sean checked the first in Kindle; no second
+  device was checked). Left alone: pairs 3–40 apart that are whole sentences each, groups with an
+  underline (dataset 12, row format never observed), and a noted word or two (a note's anchor).
+  The importer reads a merge as an edit of the first piece: `KindleAnnotations` takes the earlier
+  of the payload's and the row's `created_time` (the Kindle restamps the payload), and the vanished
+  pieces' tags and ♥ pass to the surviving block (`NewBlock.absorbingKeys`, 0.33.2).
 - Kindle only fetches new highlights while it runs, so `importNow` (unless `opensKindle:
   false`, as from the sync watcher) opens it hidden via `KindleApp.launchHidden`, waits for its
   sync to go quiet (`waitForSync` watches BookData.sqlite-wal, Whispersync's WAL and the

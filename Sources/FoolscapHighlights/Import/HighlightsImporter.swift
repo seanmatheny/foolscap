@@ -179,9 +179,14 @@ public actor HighlightsImporter {
             } else {
                 report.highlightsAdded += 1
             }
+            // Pieces the Kindle merged into this highlight (still vanished: their blocks
+            // go below) hand it their tags and ♥ first.
+            let absorbing = ranges[h.annotationID].map { range in
+                vanished.filter { Self.range(of: $0.value, key: $0.key)?.overlaps(range) == true }.values.map(\.contentKey).sorted()
+            } ?? []
             blocks.append(HighlightMarkdown.NewBlock(paragraphs: h.paragraphs, note: h.note,
                                                     meta: HighlightMeta(position: h.position, location: record.location(of: h.position), added: h.created),
-                                                    replacingKey: replacing ?? contentKey))
+                                                    replacingKey: replacing ?? contentKey, absorbingKeys: absorbing))
             state.annotations[key] = HighlightsState.Annotation(contentKey: contentKey, modified: h.modified, empty: false,
                                                                 start: ranges[h.annotationID]?.lowerBound, end: ranges[h.annotationID]?.upperBound)
         }

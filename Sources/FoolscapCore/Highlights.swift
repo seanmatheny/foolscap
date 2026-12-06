@@ -248,13 +248,17 @@ public enum HighlightMarkdown {
 
     /// A highlight the importer wants in the file. With `replacingKey`, the
     /// block holding that content key is rewritten (its tags, ♥ and hidden kept).
+    /// `absorbingKeys` name blocks this one now covers (pieces of a passage the
+    /// Kindle merged into it): their tags and ♥ pass to it before they are removed.
     public struct NewBlock: Sendable {
         public var paragraphs: [String]
         public var note: String?
         public var meta: HighlightMeta
         public var replacingKey: String?
-        public init(paragraphs: [String], note: String? = nil, meta: HighlightMeta, replacingKey: String? = nil) {
+        public var absorbingKeys: [String]
+        public init(paragraphs: [String], note: String? = nil, meta: HighlightMeta, replacingKey: String? = nil, absorbingKeys: [String] = []) {
             self.paragraphs = paragraphs; self.note = note; self.meta = meta; self.replacingKey = replacingKey
+            self.absorbingKeys = absorbingKeys
         }
     }
 
@@ -314,6 +318,10 @@ public enum HighlightMarkdown {
                 var meta = new.meta
                 meta.tags = old.meta.tags; meta.isFavourite = old.meta.isFavourite; meta.isHidden = old.meta.isHidden
                 if meta.added == nil { meta.added = old.meta.added }
+                for absorbed in parsed.blocks.compactMap(\.item) where absorbed.contentKey != key && new.absorbingKeys.contains(absorbed.contentKey) {
+                    for tag in absorbed.meta.tags where !meta.tags.contains(tag) { meta.tags.append(tag) }
+                    if absorbed.meta.isFavourite { meta.isFavourite = true }
+                }
                 let blockLength = parsed.blocks[n].lastLine - parsed.blocks[n].firstLine + 1
                 let tail = Array(segments[n].lines.dropFirst(blockLength))
                 segments[n] = Segment(lines: renderBlock(paragraphs: new.paragraphs, note: new.note ?? old.note, meta: meta).components(separatedBy: "\n") + tail,

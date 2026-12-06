@@ -191,6 +191,12 @@ final class FakeSyncMetadataAttributes: NSObject, NSCoding {
             for (dataset, id, p) in rows {
                 try db.execute(sql: "INSERT INTO server_view VALUES (?,?,?,?,?,?)", arguments: [dataset, "B1-PDOC-GUID-1", id, p, 1700000000000, 1700000001000])
             }
+            // A highlight merged from its pieces later on: the payload carries the merge's time, the row the first day.
+            let merged = payload(500, 600, type: "HIGHLIGHT")
+                .replacingOccurrences(of: "\"created_time\":1700000000000", with: "\"created_time\":1700009000000")
+                .replacingOccurrences(of: "\"last_modified\":1700000001000", with: "\"last_modified\":1700009000001")
+            try db.execute(sql: "INSERT INTO server_view VALUES (?,?,?,?,?,?)",
+                           arguments: [1, "B1-PDOC-GUID-1", "kindle.highlight-500", merged, 1700000000000, 1700009000001])
         }
         try annotations.close()
         return tmp
@@ -220,7 +226,8 @@ final class FakeSyncMetadataAttributes: NSObject, NSCoding {
 
         let annotations = try KindleAnnotations.annotations(dataDirectory: container)
         let b1 = try #require(annotations["B1"])
-        #expect(b1.map(\.id) == ["kindle.highlight-100", "kindle.underline-300"])
+        #expect(b1.map(\.id) == ["kindle.highlight-100", "kindle.underline-300", "kindle.highlight-500"])
+        #expect(b1[2].created == Date(timeIntervalSince1970: 1700000000) && b1[2].modified == Date(timeIntervalSince1970: 1700009000.001))
         #expect(b1[0].kind == .highlight && b1[0].start == 100 && b1[0].end == 200 && b1[0].color == "pink")
         #expect(b1[0].note == "inside")
         #expect(b1[1].kind == .underline && b1[1].note == "at the end")

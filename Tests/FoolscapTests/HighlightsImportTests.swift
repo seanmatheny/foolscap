@@ -166,6 +166,43 @@ final class FakeExtractor: KindleExtracting, @unchecked Sendable {
         #expect(rebuilt.booksWritten == 0 && rebuiltItems.map(\.text) == ["Later."])
     }
 
+    /// Pieces of one passage merged on the Kindle (the first stretched over the
+    /// rest, the others deleted) become one block: the first's, with the
+    /// pieces' tags and ♥.
+    @Test func piecesMergedOnTheKindleBecomeOneBlock() async throws {
+        let env = try Self.env()
+        defer { try? FileManager.default.removeItem(at: env.tmp) }
+        let x = env.extractor
+        let path = "Highlights/Moby Dick.md"
+        x.books = [Self.book("B1", "Moby Dick")]
+        x.annotations = ["B1": [Self.annotation(100), Self.annotation(111), Self.annotation(122), Self.annotation(300)]]
+        x.texts = ["B1": [100: ["Call me"], 111: ["Ishmael."], 122: ["Some years ago."], 300: ["Later."]]]
+        _ = try await env.importer.run { _ in }
+        // The reader tags the first two pieces and hearts the third.
+        let doc = await env.library.loadedDocument(atRelativePath: path)
+        for (text, change) in [("Call me", { (m: inout HighlightMeta) in m.tags = ["sea"] }),
+                               ("Ishmael.", { (m: inout HighlightMeta) in m.tags = ["names", "sea"] }),
+                               ("Some years ago.", { (m: inout HighlightMeta) in m.isFavourite = true })] {
+            let item = try #require(HighlightParser.parse(doc.text, path: path).items.first { $0.text == text })
+            try doc.replaceHighlightMeta(line: item.line, expectedKey: item.contentKey, change: change)
+        }
+        await env.library.save()
+        // The merge: the first annotation now runs to the third's end, with a later modified time; the other two are gone.
+        var merged = Self.annotation(100, modified: 50)
+        merged.end = 132
+        x.annotations = ["B1": [merged, Self.annotation(300)]]
+        x.texts = ["B1": [100: ["Call me Ishmael. Some years ago."], 300: ["Later."]]]
+        let report = try await env.importer.run { _ in }
+        #expect(report.highlightsUpdated == 1 && report.highlightsRemoved == 2 && report.highlightsAdded == 0)
+        let items = HighlightParser.parse(try env.text(path), path: path).items
+        #expect(items.map(\.text) == ["Call me Ishmael. Some years ago.", "Later."])
+        #expect(items[0].meta.tags == ["sea", "names"] && items[0].isFavourite && items[0].meta.position == 100)
+        #expect(items[1].meta.tags.isEmpty && !items[1].isFavourite)
+        // Settled: the next pass has nothing to do.
+        let quiet = try await env.importer.run { _ in }
+        #expect(quiet.highlightsUpdated == 0 && quiet.highlightsRemoved == 0 && quiet.booksWritten == 0)
+    }
+
     /// Blocks an earlier version left hidden when the Kindle deleted them (their
     /// ledger entries dropped) are removed once; a block the reader hid stays.
     @Test func oldHiddenDeletionsArePrunedOnce() async throws {

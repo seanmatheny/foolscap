@@ -53,7 +53,9 @@ public enum KindleAnnotations {
                   let payloadText: String = row["serialized_payload"], let dataset: Int = row["dataset"],
                   let payload = Payload(json: payloadText) else { continue }
             let bookID = String(datasetID.prefix { $0 != "-" })
-            let created = payload.created ?? (row["created_time"] as Int?).flatMap { Self.date(fromMilliseconds: $0) }
+            // The earlier of the two: the Kindle stamps the payload of a highlight it merged or
+            // stretched with the time of that edit, while the row keeps the day it was first made.
+            let created = [payload.created, (row["created_time"] as Int?).flatMap { Self.date(fromMilliseconds: $0) }].compactMap { $0 }.min()
             let modified = payload.modified ?? (row["modified_time"] as Int?).flatMap { Self.date(fromMilliseconds: $0) }
             if dataset == noteDataset {
                 if let text = payload.noteText, !text.isEmpty { notes[bookID, default: []].append((payload.start, text)) }
