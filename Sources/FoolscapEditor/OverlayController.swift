@@ -108,6 +108,8 @@ final class OverlayController {
             case .imageLine(let alt, let path):
                 wanted.append((key("img:" + path), line, BlockMap.imageAlt(alt).width.map { CGFloat($0) }))
             case .urlLine(let url): wanted.append((key("url:" + url), line, nil))
+            case .fileLine(let name, let path):
+                wanted.append((key("file:" + path), line, BlockMap.imageAlt(name).width.map { CGFloat($0) }))
             default: break
             }
         }
@@ -188,6 +190,9 @@ final class OverlayController {
                                   requestedWidth: BlockMap.imageAlt(alt).width.map { CGFloat($0) })
             decodeIfNeeded(overlay)
             return overlay
+        case .fileLine(let rawName, let path):
+            guard textView.features.contains(.attachments) else { return nil }
+            return makeFileOverlay(key: key, line: line, rawName: rawName, path: path)
         case .urlLine(let urlString):
             guard textView.features.contains(.linkPreviews), let url = URL(string: urlString) else { return nil }
             let card = LinkCardView(url: url)
@@ -260,7 +265,16 @@ final class OverlayController {
         (overlay?.view as? SelectableOverlayView)?.isSelected = true
     }
 
-    var selectedImage: ResizableImageView? { selectedOverlay?.view as? ResizableImageView }
+    /// The selected picture; an attached file is not one (`selectedFile`).
+    var selectedImage: ResizableImageView? { selectedOverlay.flatMap(picture) }
+    var selectedFile: FileAttachmentView? { selectedOverlay?.view as? FileAttachmentView }
+
+    /// The overlay's picture view, or nil for a card or an attached file (whose view is a
+    /// picture view's subclass, but whose file is never decoded as an image).
+    private func picture(_ overlay: Overlay) -> ResizableImageView? {
+        guard let iv = overlay.view as? ResizableImageView, !(iv is FileAttachmentView) else { return nil }
+        return iv
+    }
 
     /// A click or tap on a picture puts the caret at the end of its line, which selects it.
     private func placeCaret(onKey key: Key) {
@@ -300,6 +314,7 @@ final class OverlayController {
 
     /// Copy the selected picture, if there is one. False when nothing was selected.
     func copySelectedImage() -> Bool {
+        if let file = selectedFile { return copyFile(path: file.path) }
         guard let selected = selectedImage else { return false }
         return copyImage(path: selected.path)
     }
@@ -321,7 +336,7 @@ final class OverlayController {
     /// at it (`replacePicture`), so ⌘Z brings the unmarked picture back.
     func markUp(key: Key) {
         guard markup == nil, textView.isEditable, let overlay = overlays[key],
-              let iv = overlay.view as? ResizableImageView,
+              let iv = picture(overlay),
               let original = try? Data(contentsOf: fileURL(iv.path)) else { Platform.beep(); return }
         let session = PictureMarkup(name: fileURL(iv.path).lastPathComponent, data: original, view: iv) { [weak self] edited in
             guard let self else { return }
@@ -337,7 +352,7 @@ final class OverlayController {
 
     /// Mark up the picture the caret rests on. False when none is selected.
     func markUpSelectedImage() -> Bool {
-        guard let selected = selectedOverlay, selected.isImage else { return false }
+        guard let selected = selectedOverlay, picture(selected) != nil else { return false }
         markUp(key: selected.key)
         return true
     }
@@ -394,7 +409,7 @@ final class OverlayController {
     /// a sharper decode; a return to the same size costs nothing).
     private func decodeIfNeeded(_ overlay: Overlay) {
         // Before the first layout the column has no width: wait for `reposition()`.
-        guard let iv = overlay.view as? ResizableImageView, textView.bounds.width > 0 else { return }
+        guard let iv = picture(overlay), textView.bounds.width > 0 else { return }
         let wanted = pixelsShown(overlay)
         guard iv.decodedPixels < wanted else { return }
         // Coming back into view: the shared cache may still hold it.
@@ -421,8 +436,20 @@ final class OverlayController {
     /// not yet decoded at full size is, synchronously.
     func finishDecodingNow() {
         holdsEveryPicture = true
+        // An attached PDF's first page, drawn now: Quick Look's drawing comes too late to print.
         for overlay in overlays.values {
-            guard let iv = overlay.view as? ResizableImageView, iv.decodedPixels < Self.maxThumbnailPixels else { continue }
+            guard let view = overlay.view as? FileAttachmentView,
+                  let page = FileAttachment.firstPage(attachedFileURL(view.path), maxPixels: Self.maxThumbnailPixels) else { continue }
+            view.showsIcon = false
+            #if canImport(AppKit)
+            view.imageView.image = NSImage(cgImage: page, size: overlay.naturalSize)
+            #else
+            view.imageView.image = UIImage(cgImage: page)
+            #endif
+            fileDrawnAt[overlay.key] = .greatestFiniteMagnitude
+        }
+        for overlay in overlays.values {
+            guard let iv = picture(overlay), iv.decodedPixels < Self.maxThumbnailPixels else { continue }
             wantedPixels[iv.path] = Self.maxThumbnailPixels
             decoded(iv.path, Self.thumbnail(fileURL(iv.path), maxPixels: Self.maxThumbnailPixels), refresh: false, cache: false)
         }
@@ -433,7 +460,7 @@ final class OverlayController {
     /// next editor on those notes held pictures at 1800 px after a PDF export.
     private func decoded(_ path: String, _ thumbnail: Thumbnail?, refresh: Bool, cache: Bool = true) {
         decoding.remove(path)
-        let waiting = overlays.values.filter { ($0.view as? ResizableImageView)?.path == path }
+        let waiting = overlays.values.filter { picture($0)?.path == path }
         guard let thumbnail else {
             // Unreadable after all: drop the reserved space until the retry interval passes.
             failures[path] = Date()
@@ -459,7 +486,7 @@ final class OverlayController {
         var resized = false
         let near = nearRect()
         for overlay in waiting {
-            guard let iv = overlay.view as? ResizableImageView, iv.decodedPixels <= pixels else { continue }
+            guard let iv = picture(overlay), iv.decodedPixels <= pixels else { continue }
             if overlay.naturalSize != thumbnail.size { overlay.naturalSize = thumbnail.size; resized = true }
             // Scrolled far away while it was decoding: the cache has it for the way back.
             if let near, !overlay.view.frame.intersects(near) { continue }
@@ -543,10 +570,159 @@ final class OverlayController {
             if textView.styler.overlayHeights[overlay.lineIndex] != reserved(for: size.height) { stale = true }
             // Directly under the text line, inside the paragraph spacing reserved for it.
             overlay.view.frame = CGRect(x: textLeft, y: bottom + 4, width: size.width, height: size.height)
+            if overlay.view is FileAttachmentView { drawFileIfNeeded(overlay) }
         }
         cullDistantPictures()
         if repositionTables(width: width) { stale = true }
         return stale
+    }
+
+    // MARK: Attached files
+
+    /// Details read per file path (page count, size, a PDF's page size): read once, on the
+    /// main thread, as a PDF's first page needs only its header and cross-reference table.
+    private var fileInfos: [String: FileAttachment.Info] = [:]
+    /// The longest side, in points, each file view's drawing was asked for (0 while one is
+    /// coming), so a block dragged larger is drawn again sharper.
+    private var fileDrawnAt: [Key: CGFloat] = [:]
+    #if canImport(UIKit) && !canImport(AppKit)
+    /// Quick Look while it shows an attached file (the phone's way to open one).
+    private var filePreview: FilePreview?
+    #endif
+
+    /// The file a file line's path names: relative to the note, its `%20`s read as spaces when
+    /// the path as written names nothing.
+    private func attachedFileURL(_ path: String) -> URL {
+        let url = fileURL(path)
+        if !FileManager.default.fileExists(atPath: url.path), let decoded = path.removingPercentEncoding, decoded != path {
+            return fileURL(decoded)
+        }
+        return url
+    }
+
+    private func makeFileOverlay(key: Key, line: ScannedLine, rawName: String, path: String) -> Overlay {
+        let url = attachedFileURL(path)
+        if ICloudPlaceholders.isPlaceholder(url) { ICloudPlaceholders.startDownload(url) }
+        let info = fileInfos[path] ?? FileAttachment.info(url)
+        // A file not there yet (iCloud still bringing it down) is looked for again next time.
+        fileInfos[path] = info.exists ? info : nil
+        let (name, width) = BlockMap.imageAlt(rawName)
+        let size = FileAttachment.naturalSize(info)
+        let view = FileAttachmentView(name: name, size: size, path: path)
+        view.setDetails(FileAttachment.details(info))
+        view.selectionColor = textView.palette.accent
+        view.onResize = { [weak self] width in self?.commitWidth(width, key: key) }
+        view.onReveal = { [weak self] in self?.revealLine(forKey: key) }
+        view.onCopy = { [weak self] in self?.copyFile(path: path) ?? false }
+        view.onOpen = { [weak self, weak view] in if let view { self?.openFile(path: path, from: view) } }
+        #if canImport(AppKit)
+        view.onShowInFinder = { [weak self] in self?.showInFinder(path: path) }
+        view.onMoveBegan = { [weak self] in self?.beginMove(key: key) ?? false }
+        view.onMoveDragged = { [weak self] in self?.trackMove() }
+        view.onMoveEnded = { [weak self] in self?.endMove(drop: true) }
+        #endif
+        view.onSelect = { [weak self] in
+            #if canImport(AppKit)
+            self?.focusTextView()
+            #endif
+            self?.placeCaret(onKey: key)
+        }
+        if !info.exists { showMissing(view) }
+        fileDrawnAt[key] = nil
+        return Overlay(key: key, view: view, lineIndex: line.index, naturalSize: size, isImage: true,
+                       requestedWidth: width.map { CGFloat($0) })
+    }
+
+    /// A file that is not there (moved, or not yet downloaded): a symbol in its place.
+    private func showMissing(_ view: FileAttachmentView) {
+        view.showsIcon = true
+        #if canImport(AppKit)
+        let config = NSImage.SymbolConfiguration(pointSize: 40, weight: .light)
+        view.imageView.image = NSImage(systemSymbolName: "doc.questionmark", accessibilityDescription: "File not found")?
+            .withSymbolConfiguration(config)
+        view.imageView.contentTintColor = textView.palette.dimInk
+        #else
+        view.imageView.image = UIImage(systemName: "doc.questionmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .light))
+        view.imageView.tintColor = textView.palette.dimInk
+        #endif
+    }
+
+    /// Ask Quick Look for the file's first page (or icon) at the size the block is shown, unless
+    /// it already drew it that large. On the main actor when it comes back; a drawing whose size
+    /// differs from what was laid out (a document that is not page-shaped) resizes the block.
+    private func drawFileIfNeeded(_ overlay: Overlay) {
+        guard let view = overlay.view as? FileAttachmentView, !view.isHidden, textView.bounds.width > 0,
+              FileManager.default.fileExists(atPath: attachedFileURL(view.path).path) else { return }
+        let size = overlay.displaySize(availableWidth: availableWidth())
+        let longest = max(size.width, size.height)
+        if let drawn = fileDrawnAt[overlay.key], drawn == 0 || drawn >= longest { return }
+        fileDrawnAt[overlay.key] = 0
+        let key = overlay.key
+        let url = attachedFileURL(view.path)
+        #if canImport(AppKit)
+        let scale = textView.window?.backingScaleFactor ?? Platform.backingScale
+        #else
+        let scale = textView.window?.screen.scale ?? Platform.backingScale
+        #endif
+        Task { @MainActor [weak self] in
+            let thumbnail = await FileAttachment.thumbnail(url, size: size, scale: scale)
+            guard let self, let overlay = self.overlays[key], let view = overlay.view as? FileAttachmentView else { return }
+            guard let thumbnail else { self.fileDrawnAt[key] = longest; self.showMissing(view); return }
+            self.fileDrawnAt[key] = thumbnail.isIcon ? .greatestFiniteMagnitude : longest
+            view.showsIcon = thumbnail.isIcon
+            #if canImport(AppKit)
+            view.imageView.contentTintColor = nil
+            view.imageView.image = NSImage(cgImage: thumbnail.image, size: NSSize(width: CGFloat(thumbnail.image.width) / scale,
+                                                                                  height: CGFloat(thumbnail.image.height) / scale))
+            #else
+            view.imageView.image = UIImage(cgImage: thumbnail.image, scale: scale, orientation: .up)
+            #endif
+            // A PDF keeps its page's size; anything else takes the drawing's shape.
+            guard self.fileInfos[view.path]?.pageSize == nil else { return }
+            let natural = FileAttachment.naturalSize(for: thumbnail)
+            if overlay.naturalSize != natural {
+                overlay.naturalSize = natural
+                self.textView.refreshOverlays()
+            }
+        }
+    }
+
+    /// Open the file in its own app (the Mac) or in Quick Look (the phone, whose share button
+    /// offers the apps that take it).
+    func openFile(path: String, from view: PlatformView) {
+        let url = attachedFileURL(path)
+        guard FileManager.default.fileExists(atPath: url.path) else { Platform.beep(); return }
+        #if canImport(AppKit)
+        NSWorkspace.shared.open(url)
+        #else
+        guard filePreview == nil else { return }
+        let preview = FilePreview(url: url) { [weak self] in self?.filePreview = nil }
+        if preview.present(from: view) { filePreview = preview }
+        #endif
+    }
+
+    /// Open the attached file the caret rests on. False when none is selected.
+    func openSelectedFile() -> Bool {
+        guard let file = selectedFile else { return false }
+        openFile(path: file.path, from: file)
+        return true
+    }
+
+    /// Put the file on the clipboard as a file (Finder and Mail paste it as one).
+    @discardableResult
+    func copyFile(path: String) -> Bool {
+        let url = attachedFileURL(path)
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        #if canImport(AppKit)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        return pb.writeObjects([url as NSURL])
+        #else
+        guard let data = try? Data(contentsOf: url) else { return false }
+        let type = UTType(filenameExtension: url.pathExtension)?.identifier ?? UTType.data.identifier
+        UIPasteboard.general.setData(data, forPasteboardType: type)
+        return true
+        #endif
     }
 
     // MARK: Pictures out of view
@@ -575,7 +751,7 @@ final class OverlayController {
     func cullDistantPictures() {
         let near = nearRect()
         for overlay in overlays.values where overlay.isImage {
-            guard let iv = overlay.view as? ResizableImageView else { continue }
+            guard let iv = picture(overlay) else { continue }
             if near == nil || overlay.view.isHidden || overlay.view.frame.intersects(near!) {
                 if !overlay.view.isHidden { decodeIfNeeded(overlay) }
             } else if iv.imageView.image != nil {
@@ -647,7 +823,10 @@ final class OverlayController {
             }
             grid.isHidden = false
             if grid.layout.width != width { stale = true }
-            grid.place(tableOrigin: CGPoint(x: textLeft, y: ((top - lift) * 2).rounded() / 2))
+            // Under text with no blank line between, the header line is a ruled line taller
+            // (`MarkdownStyler.tableLeadingGap`) and the grid starts that much lower.
+            let gap = textView.styler.tableLeadingGap(span)
+            grid.place(tableOrigin: CGPoint(x: textLeft, y: ((top + gap - lift) * 2).rounded() / 2))
         }
         return stale
     }
@@ -894,11 +1073,16 @@ final class OverlayController {
     private func commitWidth(_ width: CGFloat, key: Key) {
         guard let overlay = overlays[key], overlay.lineIndex < textView.styler.blockMap.lines.count else { return }
         let line = textView.styler.blockMap.lines[overlay.lineIndex]
-        guard case .imageLine(let rawAlt, let path) = line.kind else { return }
-        let (alt, _) = BlockMap.imageAlt(rawAlt)
         let natural = overlay.naturalSize.width
         let chosen: Double? = abs(width - natural) < 4 ? nil : Double(min(width, natural))
-        let replacement = BlockMap.imageLine(alt: alt, width: chosen, path: path)
+        let replacement: String
+        switch line.kind {
+        case .imageLine(let rawAlt, let path):
+            replacement = BlockMap.imageLine(alt: BlockMap.imageAlt(rawAlt).alt, width: chosen, path: path)
+        case .fileLine(let rawName, let path):
+            replacement = BlockMap.fileLine(name: BlockMap.imageAlt(rawName).alt, width: chosen, path: path)
+        default: return
+        }
         guard replacement != line.text else { return }
         textView.replace(line.range, with: replacement)
     }
@@ -1033,7 +1217,7 @@ final class LinkCardView: NSView, SelectableOverlayView {
 /// copy badge, a Markup badge and a path badge (top-right; the tooltip shows the file, a
 /// click reveals the markdown). A click selects the picture for ⌘C; a right click
 /// offers the same in a menu; a drag anywhere else on it carries it to another line.
-final class ResizableImageView: NSView, SelectableOverlayView {
+class ResizableImageView: NSView, SelectableOverlayView {
     let imageView = NSImageView()
     let path: String
     var onResize: ((CGFloat) -> Void)?
@@ -1056,12 +1240,13 @@ final class ResizableImageView: NSView, SelectableOverlayView {
     private var isMoving = false
     private var dragStart: (point: NSPoint, width: CGFloat)?
     private var trackingArea: NSTrackingArea?
-    private let resizeBadge = BadgeView(symbol: "arrow.up.left.and.arrow.down.right")
-    private let pathBadge = BadgeView(symbol: "doc.text")
-    private let copyBadge = BadgeView(symbol: "doc.on.doc")
+    let resizeBadge = BadgeView(symbol: "arrow.up.left.and.arrow.down.right")
+    let pathBadge = BadgeView(symbol: "doc.text")
+    let copyBadge = BadgeView(symbol: "doc.on.doc")
     private let markupBadge = BadgeView(symbol: "pencil.tip.crop.circle")
-    /// The hover badges; the Markup one only where the system has the editor.
-    private var badges: [BadgeView] {
+    /// The hover badges; the Markup one only where the system has the editor. An attached
+    /// file's view (`FileAttachmentView`) has its own set.
+    var badges: [BadgeView] {
         PictureMarkup.isAvailable ? [resizeBadge, pathBadge, copyBadge, markupBadge] : [resizeBadge, pathBadge, copyBadge]
     }
 
@@ -1105,7 +1290,7 @@ final class ResizableImageView: NSView, SelectableOverlayView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    private func layoutBadges() {
+    func layoutBadges() {
         resizeBadge.frame = NSRect(x: bounds.maxX - 28, y: bounds.minY + 6, width: 22, height: 22)
         pathBadge.frame = NSRect(x: bounds.maxX - 28, y: bounds.maxY - 28, width: 22, height: 22)
         copyBadge.frame = NSRect(x: bounds.maxX - 56, y: bounds.maxY - 28, width: 22, height: 22)
@@ -1122,8 +1307,8 @@ final class ResizableImageView: NSView, SelectableOverlayView {
     }
 
     @objc private func markUp(_ sender: Any?) { onSelect?(); onMarkUp?() }
-    @objc private func showInFinder(_ sender: Any?) { onShowInFinder?() }
-    @objc private func revealMarkdown(_ sender: Any?) { onReveal?() }
+    @objc func showInFinder(_ sender: Any?) { onShowInFinder?() }
+    @objc func revealMarkdown(_ sender: Any?) { onReveal?() }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         onSelect?()

@@ -192,6 +192,26 @@ import AppKit
         #expect(doc.text == "```\ncode\n```\n")
     }
 
+    /// A block whose closing fence was never typed runs to the end of the note; ↓ or → on its
+    /// last line closes it and steps out (found 2026-12-06 in a cheat sheet's last block).
+    @Test func downOnTheLastLineOfAnUnclosedBlockClosesItAndStepsOut() {
+        let (view, doc) = editor("## VPN\n```\n10.0.0.0/8\n172.24.0.0/18", caret: 35)
+        #expect(view.styler.blockMap.lines.last?.kind == .fenceInside)
+        view.moveDown(nil)
+        #expect(doc.text == "## VPN\n```\n10.0.0.0/8\n172.24.0.0/18\n```\n")
+        #expect(view.selectedRange() == NSRange(location: 40, length: 0))
+        #expect(view.styler.blockMap.lines.map(\.kind).suffix(2) == [.fenceClose, .blank])
+        // An empty last line takes the fence itself.
+        let (v2, d2) = editor("```\ncode\n", caret: 9)
+        v2.moveRight(nil)
+        #expect(d2.text == "```\ncode\n```\n")
+        #expect(v2.selectedRange() == NSRange(location: 13, length: 0))
+        // Not before the note's end.
+        let (v3, d3) = editor("```\ncode\nmore", caret: 6)
+        v3.moveDown(nil)
+        #expect(d3.text == "```\ncode\nmore")
+    }
+
     @Test func theFormatCommandsBlockAtTheNotesEndHasALineAfterIt() {
         let (view, doc) = editor("", caret: 0)
         view.toggleCodeBlock(nil)

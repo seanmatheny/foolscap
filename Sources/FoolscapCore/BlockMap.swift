@@ -15,6 +15,11 @@ public enum BlockKind: Equatable, Sendable {
     case imageLine(alt: String, path: String)
     /// A line that is only a bare URL.
     case urlLine(String)
+    /// A line that is only a link to a file beside the notebook: `[Report.pdf](../Attachments/…/Report.pdf)`
+    /// (a relative or absolute path with an extension, no scheme, not a markdown note). The editor
+    /// shows the file's first page or icon under it, as a picture's; every other markdown app shows
+    /// a working link. The text may end `|width`, as a picture's caption does.
+    case fileLine(name: String, path: String)
     case rule
 }
 
@@ -82,6 +87,8 @@ public struct BlockMap: Sendable {
     private static let imageRegex = try! NSRegularExpression(pattern: #"^\s*!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$"#)
     // A bare address alone on its line; `<https://…>` is the same link shown as text (an autolink).
     private static let urlRegex = try! NSRegularExpression(pattern: #"^\s*(https?://[^\s<>]+)\s*$"#)
+    // A link alone on its line; `fileLink(_:)` decides whether its target is a file.
+    private static let linkLineRegex = try! NSRegularExpression(pattern: #"^\s*\[([^\]]+)\]\(([^)\s]+)\)\s*$"#)
     private static let headingRegex = try! NSRegularExpression(pattern: #"^(#{1,6})\s+\S"#)
     // A bare `- ` already counts, so the bullet shows the moment its space is typed.
     private static let listRegex = try! NSRegularExpression(pattern: #"^\s*([-*+]|\d+[.)])(\s+\S|\s+$)"#)
@@ -138,6 +145,9 @@ public struct BlockMap: Sendable {
             return .imageLine(alt: ns.substring(with: m.range(at: 1)), path: ns.substring(with: m.range(at: 2)))
         }
         if let m = urlRegex.firstMatch(in: line, range: full) { return .urlLine(ns.substring(with: m.range(at: 1))) }
+        if let m = linkLineRegex.firstMatch(in: line, range: full), isFileLink(ns.substring(with: m.range(at: 2))) {
+            return .fileLine(name: ns.substring(with: m.range(at: 1)), path: ns.substring(with: m.range(at: 2)))
+        }
         if line.hasPrefix(">") { return .quote }
         if let task = TaskLineParser.parse(line) { return .task(status: task.status) }
         if listRegex.firstMatch(in: line, range: full) != nil { return .listItem }
@@ -150,6 +160,24 @@ public struct BlockMap: Sendable {
             return (raw, nil)
         }
         return (String(raw[..<bar]).trimmingCharacters(in: .whitespaces), w)
+    }
+
+    /// True for a link target that names a file: no scheme (`https:`, `mailto:`), not an anchor,
+    /// with an extension, and not another note (`.md`, `.markdown`).
+    public static func isFileLink(_ target: String) -> Bool {
+        guard !target.hasPrefix("#"), !target.hasPrefix("<") else { return false }
+        if let colon = target.firstIndex(of: ":"), !target[..<colon].contains("/") { return false }
+        let file = target.split(separator: "/").last.map(String.init) ?? target
+        let ext = (file as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, ext.count <= 12, !["md", "markdown"].contains(ext) else { return false }
+        return !(file as NSString).deletingPathExtension.isEmpty
+    }
+
+    /// The markdown for a file line: the name shown and an optional display width.
+    public static func fileLine(name: String, width: Double?, path: String) -> String {
+        let w = width.map { "|\(Int($0.rounded()))" } ?? ""
+        let clean = name.replacingOccurrences(of: "]", with: "").replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "\n", with: " ")
+        return "[\(clean)\(w)](\(path))"
     }
 
     /// The markdown for an image line with an optional width.

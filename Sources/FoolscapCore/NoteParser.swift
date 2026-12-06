@@ -61,6 +61,7 @@ public enum NoteParser {
             switch line.kind {
             case .fenceOpen, .fenceClose: return nil
             case .imageLine(let alt, _): return alt
+            case .fileLine(let name, _): return BlockMap.imageAlt(name).alt
             default: return line.text
             }
         }.joined(separator: "\n")

@@ -12,8 +12,15 @@
 # reuses a cached team profile while it is still valid, so on 2026-11-21 an install made
 # 87 minutes before its profile ran out stopped opening ("no longer available") the same
 # evening while the stamp said it was fresh. So before building, cached profiles for the
-# app with under six days left are deleted (Xcode fetches a new one), the built app's
+# app with under six days left are set aside (Xcode fetches a new one), the built app's
 # embedded profile must have six days, and the stamp holds that profile's expiry.
+#
+# Setting aside, not deleting (2026-12-06): Xcode had been signed out of the Apple ID, the
+# run deleted the cached profile with six days left, and Xcode could not fetch another, so
+# not even a hand-run `make ios-install` could sign until Sean signed in again. Now the run
+# stops at once when Xcode lists no account, and profiles set aside go back where they were
+# whenever the build or install fails (or a run is killed: the next run puts them back first);
+# they are deleted only once the new build is on the phone.
 #
 #   Tools/ios-refresh.sh          honour the stamp
 #   Tools/ios-refresh.sh --now    refresh regardless of the stamp
@@ -31,6 +38,8 @@ NEED_LEFT_DAYS=6      # a fresh build's profile must have at least this
 CACHE="$HOME/Library/Caches/Foolscap"
 WORKTREE="$CACHE/ios-build"
 DERIVED="$CACHE/ios-derived"
+PARKED="$CACHE/ios-parked-profiles"   # profiles set aside for this run, by the folder they came from
+PROFILE_DIRS=("$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles")
 STAMP="$HOME/Library/Application Support/Foolscap/ios-refresh.stamp"
 LOG="$HOME/Library/Logs/foolscap-ios-refresh.log"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -48,8 +57,21 @@ cleanup() {
         git -C "$REPO" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || rm -rf "$WORKTREE"
     fi
 }
+# Put every profile set aside back in the folder it came from (`$PARKED/<n>/` holds those
+# from the nth of PROFILE_DIRS), unless Xcode has since written one by the same name.
+restore_profiles() {
+    local i p
+    for i in {1..${#PROFILE_DIRS}}; do
+        for p in "$PARKED/$i"/*.mobileprovision(N); do
+            mkdir -p "${PROFILE_DIRS[$i]}"
+            if [ -e "${PROFILE_DIRS[$i]}/$(basename "$p")" ]; then rm -f "$p"; else mv "$p" "${PROFILE_DIRS[$i]}/"; fi
+            log "put back cached profile $(basename "$p")"
+        done
+    done
+}
 fail() {
     log "FAILED: $1"
+    restore_profiles
     notify "Foolscap iPhone refresh failed" "$1 — see ~/Library/Logs/foolscap-ios-refresh.log"
     cleanup
     exit 1
@@ -77,6 +99,21 @@ if [ "${1:-}" != "--now" ] && [ $left -gt $(( REFRESH_LEFT_DAYS * day )) ]; then
     exit 0
 fi
 
+# A run killed after setting profiles aside left them parked: put them back before anything else.
+restore_profiles
+
+# Xcode must be signed in to the Apple ID to fetch a profile. Its account list is in its
+# defaults; when that list is there and empty, stop before touching anything. (A list that is
+# not there at all, as a later Xcode might store it elsewhere, is not taken as signed out:
+# the profiles set aside below come back if the build then fails.)
+accounts="$(defaults export com.apple.dt.Xcode - 2>/dev/null | plutil -extract 'DVTDeveloperAccountManagerAppleIDLists.IDE\.Identifiers\.Prod' raw - 2>/dev/null || true)"
+if [ "$accounts" = "0" ]; then
+    log "Xcode is not signed in to an Apple ID; not refreshing"
+    notify "Foolscap iPhone refresh needs Xcode" "Xcode is signed out. Sign in under Xcode ▸ Settings ▸ Accounts, then run make ios-install."
+    exit 3
+fi
+[[ -n "$accounts" ]] || log "could not read Xcode's account list; carrying on"
+
 # The phone has to be on the network: devicectl lists a reachable device as connected.
 if ! xcrun devicectl list devices 2>/dev/null | grep -F -- "$UDID" | grep -Eq 'connected|available'; then
     log "phone $UDID not reachable; will try again"
@@ -86,14 +123,19 @@ if ! xcrun devicectl list devices 2>/dev/null | grep -F -- "$UDID" | grep -Eq 'c
     exit 2
 fi
 
-# Make Xcode fetch a new profile rather than reuse one about to run out.
-for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
-    for p in "$dir"/*.mobileprovision(N); do
+# Make Xcode fetch a new profile rather than reuse one about to run out: set aside those with
+# under six days left (put back if this run fails); one already expired or unreadable goes.
+for i in {1..${#PROFILE_DIRS}}; do
+    for p in "${PROFILE_DIRS[$i]}"/*.mobileprovision(N); do
         [[ "$(profile_app "$p")" == *".$BUNDLE_ID" ]] || continue
         e="$(profile_expiry "$p")"
-        if [ -z "$e" ] || [ $(( e - now )) -lt $(( NEED_LEFT_DAYS * day )) ]; then
-            log "removing cached profile $(basename "$p") (expires $(date -r "${e:-0}" '+%Y-%m-%d %H:%M'))"
+        if [ -z "$e" ] || [ "$e" -le "$now" ]; then
+            log "removing expired cached profile $(basename "$p")"
             rm -f "$p"
+        elif [ $(( e - now )) -lt $(( NEED_LEFT_DAYS * day )) ]; then
+            log "setting aside cached profile $(basename "$p") (expires $(date -r "$e" '+%Y-%m-%d %H:%M'))"
+            mkdir -p "$PARKED/$i"
+            mv "$p" "$PARKED/$i/"
         fi
     done
 done
@@ -120,6 +162,9 @@ if [ $(( expires - $(date +%s) )) -lt $(( NEED_LEFT_DAYS * day )) ]; then
 fi
 
 make -C "$WORKTREE" ios-send IOS_UDID="$UDID" IOS_DERIVED="$DERIVED"
+
+# The new build is on the phone: the profiles set aside are done with.
+rm -rf "$PARKED"
 
 print -r -- "$expires" > "$STAMP"
 until="$(date -r "$expires" '+%a %-d %b %H:%M')"

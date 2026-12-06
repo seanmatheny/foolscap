@@ -12,6 +12,8 @@ public final class EditorAccessoryModel {
     @ObservationIgnored public var onCommand: (EditorCommand) -> Void = { _ in }
     /// Set when the editor takes pictures: the bar then leads with a photo button.
     @ObservationIgnored public var onPickPhoto: (() -> Void)?
+    /// Set when the editor takes attachments: a paperclip after the photo button.
+    @ObservationIgnored public var onPickFile: (() -> Void)?
     /// Opens the system find bar over the note.
     @ObservationIgnored public var onFind: (() -> Void)?
     /// True while the caret is in a table's cell: the bar then leads with the table's buttons.
@@ -111,6 +113,17 @@ public struct EditorAccessoryBar: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(theme.ink.color)
                         .accessibilityLabel("Insert Photo")
+                    }
+                    if let pickFile = model.onPickFile {
+                        Button(action: pickFile) {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 17, weight: .medium))
+                                .frame(width: 40, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.ink.color)
+                        .accessibilityLabel("Attach File")
                     }
                     if let find = model.onFind {
                         Button(action: find) {

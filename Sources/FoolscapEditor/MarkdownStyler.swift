@@ -137,6 +137,21 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         return blockMap.table(containing: index)
     }
 
+    /// True when the table has text straight above it (a heading, a line of text, a picture),
+    /// with no blank line between: its header line then reserves a ruled line above the grid
+    /// (`MarkdownStyler.style`, `OverlayController.repositionTables`), so the grid's top rule is
+    /// not the rule that text sits on. A whole line, so the grid keeps to the page's ruling.
+    /// Until 0.35.0 the grid stood right under the text, its top rule touching the descenders.
+    static func tableGap(_ table: BlockMap.TableSpan, in map: BlockMap) -> Bool {
+        guard table.first > 0, table.first - 1 < map.lines.count else { return false }
+        return map.lines[table.first - 1].kind != .blank
+    }
+
+    /// The room a table's header line reserves above its grid: a ruled line, or none.
+    func tableLeadingGap(_ table: BlockMap.TableSpan) -> CGFloat {
+        Self.tableGap(table, in: blockMap) ? palette.pitch : 0
+    }
+
     /// True while the line's syntax is showing (the selection is on it).
     func isRevealed(line index: Int) -> Bool { activeLines.contains(index) }
 
@@ -252,7 +267,7 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             let bullet = match(listMarker, in: line.text)
             let n = bullet.location == NSNotFound ? 0 : bullet.length
             return NSRange(location: n, length: text.length - n)
-        case .fenceOpen, .fenceInside, .fenceClose, .imageLine, .urlLine, .rule:
+        case .fenceOpen, .fenceInside, .fenceClose, .imageLine, .fileLine, .urlLine, .rule:
             return NSRange(location: text.length, length: 0)
         }
     }
@@ -370,11 +385,11 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         restyle(lines: [previous, line].compactMap { $0 })
     }
 
-    /// True for image/URL lines that are drawn as a hairline (caret must skip them).
+    /// True for picture, file and URL lines that are drawn as a hairline (caret must skip them).
     func isCollapsed(line index: Int) -> Bool {
         guard index < blockMap.lines.count else { return false }
         switch blockMap.lines[index].kind {
-        case .imageLine, .urlLine: return forcedRevealLine != index
+        case .imageLine, .fileLine, .urlLine: return forcedRevealLine != index
         default: return false
         }
     }
@@ -471,6 +486,14 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         let before = old.tables.filter { $0.first <= oldLast + 1 && $0.last >= first - 1 }
             .map { BlockMap.TableSpan(first: moved($0.first), last: moved($0.last)) }
         let after = new.tables.filter { $0.first <= last + 1 && $0.last >= first - 1 }
+        if before == after, let below = after.first(where: { $0.first == last + 1 }) {
+            // The same table, straight under the edited lines: its header line is restyled only
+            // when the line above it went from blank to text or back (`tableGap`).
+            let oldSpan = BlockMap.TableSpan(first: below.first - shift, last: below.last - shift)
+            guard Self.tableGap(oldSpan, in: old) != Self.tableGap(below, in: new) else { return nil }
+            let header = new.lines[below.first].range
+            return NSRange(location: header.location, length: min(storage?.length ?? 0, header.location + header.length + 1) - header.location)
+        }
         guard before != after, let lo = (before + after).map(\.first).min(), let hi = (before + after).map(\.last).max() else { return nil }
         let from = new.lines[min(max(0, lo), new.lines.count - 1)].range.location
         let end = new.lines[min(max(0, hi), new.lines.count - 1)].range
@@ -609,7 +632,9 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         // on the right row); the delimiter line takes no room at all.
         if let table = blockMap.table(containing: line.index) {
             let delimiter = line.index == table.delimiter
-            let height = delimiter ? Self.hiddenLineHeight : 1
+            // The header line is taller by the gap above the grid, its hidden text at the bottom.
+            let gap = line.index == table.first ? tableLeadingGap(table) : 0
+            let height = delimiter ? Self.hiddenLineHeight : 1 + gap
             ps.minimumLineHeight = height
             ps.maximumLineHeight = height
             ps.paragraphSpacing = delimiter ? 0 : max(0, (overlayHeights[line.index] ?? p.pitch) - 1)
@@ -624,7 +649,9 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         }
         // Overlay lines (image, URL) collapse to a hairline unless the caret is on them;
         // the reserved block height stays a whole number of ruled lines either way.
-        let isOverlay: Bool = { if case .imageLine = line.kind { return true }; if case .urlLine = line.kind { return true }; return false }()
+        let isOverlay: Bool = {
+            switch line.kind { case .imageLine, .fileLine, .urlLine: return true; default: return false }
+        }()
         let collapsed = isOverlay && forcedRevealLine != line.index
         if collapsed { ps.minimumLineHeight = 1; ps.maximumLineHeight = 1 }
         if let total = overlayHeights[line.index] {
@@ -746,8 +773,8 @@ final class MarkdownStyler: NSObject, NSTextStorageDelegate {
                     set(markerShown ? [.foregroundColor: p.dimInk] : [.foregroundColor: PlatformColor.clear], marker)
                 }
             }
-        case .imageLine:
-            // The picture is the content: the markdown shows only while the caret is on the line.
+        case .imageLine, .fileLine:
+            // The picture (or the file's page) is the content: the markdown shows only while the caret is on the line.
             base[.foregroundColor] = p.dimInk
             base[.font] = p.mono.withSize(11)
             storage.setAttributes(base, range: para)

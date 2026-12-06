@@ -350,3 +350,39 @@ private func type(_ view: MarkdownTextView, _ text: String) {
         #expect(grid.offset(at: CGPoint(x: grid.cellRect(row: 1, column: 2).midX, y: grid.cellRect(row: 1, column: 2).midY)) == nil)
     }
 }
+
+/// A table straight under text keeps a ruled line clear above its grid (2026-12-06: the grid's top
+/// rule sat on the heading's descenders); after a blank line it needs none.
+@Suite @MainActor struct TableGapTests {
+    private func headerHeight(_ view: MarkdownTextView, _ doc: NoteDocument, line: Int) -> CGFloat {
+        let range = view.styler.blockMap.lines[line].range
+        let ps = doc.textStorage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle
+        return ps?.maximumLineHeight ?? -1
+    }
+
+    @Test func aTableUnderAHeadingReservesALineAboveItsGrid() {
+        let (view, doc) = makeView("## People\n" + table)
+        let pitch = view.palette.pitch
+        let span = view.styler.blockMap.tables[0]
+        #expect(view.styler.tableLeadingGap(span) == pitch)
+        #expect(headerHeight(view, doc, line: 1) == 1 + pitch)
+    }
+
+    @Test func aTableAfterABlankLineOrAtTheTopHasNoGap() {
+        let (v1, d1) = makeView("## People\n\n" + table)
+        #expect(v1.styler.tableLeadingGap(v1.styler.blockMap.tables[0]) == 0)
+        #expect(headerHeight(v1, d1, line: 2) == 1)
+        let (v2, _) = makeView(table)
+        #expect(v2.styler.tableLeadingGap(v2.styler.blockMap.tables[0]) == 0)
+    }
+
+    @Test func theGapComesAndGoesWithTheBlankLineAbove() {
+        let (view, doc) = makeView("## People\n\n" + table, caret: 10)
+        let pitch = view.palette.pitch
+        view.deleteBackward(nil)   // joins the blank line onto the heading
+        #expect(doc.text == "## People\n" + table)
+        #expect(headerHeight(view, doc, line: 1) == 1 + pitch)
+        view.insertNewline(nil)
+        #expect(headerHeight(view, doc, line: 2) == 1)
+    }
+}

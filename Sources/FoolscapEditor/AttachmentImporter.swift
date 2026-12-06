@@ -70,6 +70,46 @@ enum AttachmentImporter {
                           alt: url.deletingPathExtension().lastPathComponent)
     }
 
+    /// Copy any file (a PDF, a Word document, a Keynote package…) into the note's attachments,
+    /// under a clean, unclashing name, and return its line: a plain link named with the file's own
+    /// name, which the editor shows as the file's first page or icon (`BlockKind.fileLine`). The
+    /// original is never moved or changed.
+    static func importAttachment(_ url: URL, document: NoteDocument) -> String? {
+        let dir = attachmentsDirectory(for: document)
+        let fileName = sanitise(url.lastPathComponent)
+        var target = dir.appendingPathComponent(fileName)
+        var n = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            let base = (fileName as NSString).deletingPathExtension, ext = (fileName as NSString).pathExtension
+            target = dir.appendingPathComponent(ext.isEmpty ? "\(base)-\(n)" : "\(base)-\(n).\(ext)"); n += 1
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: target)
+        } catch { return nil }
+        let path = relativePath(for: target, document: document)
+        // A name the link line would not read back as a file (no extension) is given the copy's.
+        let line = BlockMap.fileLine(name: url.lastPathComponent, width: nil, path: path)
+        return BlockMap.isFileLink(path) ? line : nil
+    }
+
+    /// The line for each file: a picture's as before, anything else an attached file's. Folders
+    /// that are not packages are left out.
+    static func importFiles(_ urls: [URL], document: NoteDocument) -> [String] {
+        urls.compactMap { url in
+            if isImageFile(url) { return importFile(url, document: document) }
+            guard isAttachable(url) else { return nil }
+            return importAttachment(url, document: document)
+        }
+    }
+
+    /// A file, or a package that reads as one (a Keynote or Pages document): never a plain folder.
+    static func isAttachable(_ url: URL) -> Bool {
+        guard url.isFileURL, !url.pathExtension.isEmpty,
+              let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) else { return false }
+        return values.isDirectory != true || values.isPackage == true
+    }
+
     private static func importData(_ data: Data, fileName: String, document: NoteDocument, alt: String) -> String? {
         let dir = attachmentsDirectory(for: document)
         var target = dir.appendingPathComponent(fileName)

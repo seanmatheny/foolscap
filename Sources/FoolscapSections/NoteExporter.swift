@@ -134,24 +134,25 @@ public enum NoteExporter {
         }
     }
 
-    private static let imageRefRegex = try! NSRegularExpression(pattern: #"!\[([^\]]*)\]\(([^)\s]+)\)"#)
+    private static let imageRefRegex = try! NSRegularExpression(pattern: #"(!?)\[([^\]]*)\]\(([^)\s]+)\)"#)
 
-    /// Copy local images referenced by a note into `dir`, returning the note
-    /// with references rewritten to `Attachments/<name>`.
+    /// Copy local pictures and attached files (`[Report.pdf](…)`) referenced by a note into
+    /// `dir`, returning the note with references rewritten to `Attachments/<name>`.
     static func copyingAttachments(in text: String, from noteURL: URL, to dir: URL, filesOut: inout [URL]) throws -> String {
         let ns = text as NSString
         var out = text
         for m in imageRefRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-            let ref = ns.substring(with: m.range(at: 2))
-            guard !ref.hasPrefix("http") else { continue }
+            let bang = ns.substring(with: m.range(at: 1))
+            let ref = ns.substring(with: m.range(at: 3))
+            guard !ref.hasPrefix("http"), !bang.isEmpty || BlockMap.isFileLink(ref) else { continue }
             let src = ref.hasPrefix("/") ? URL(fileURLWithPath: ref) : noteURL.deletingLastPathComponent().appendingPathComponent(ref).standardizedFileURL
             guard FileManager.default.fileExists(atPath: src.path) else { continue }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let dst = dir.appendingPathComponent(src.lastPathComponent)
             if !FileManager.default.fileExists(atPath: dst.path) { try FileManager.default.copyItem(at: src, to: dst) }
             filesOut.append(dst)
-            let alt = ns.substring(with: m.range(at: 1))
-            out = (out as NSString).replacingCharacters(in: m.range, with: "![\(alt)](Attachments/\(src.lastPathComponent))")
+            let alt = ns.substring(with: m.range(at: 2))
+            out = (out as NSString).replacingCharacters(in: m.range, with: "\(bang)[\(alt)](Attachments/\(src.lastPathComponent))")
         }
         return out
     }

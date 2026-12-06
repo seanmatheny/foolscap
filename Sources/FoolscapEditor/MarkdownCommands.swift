@@ -130,7 +130,7 @@ public enum EditorCommand: CaseIterable, Sendable {
     case heading1, heading2, heading3, heading4, heading5, heading6
     case bulletList, numberedList, task, toggleTaskDone, quote, codeBlock, horizontalRule
     case foldSection, unfoldSection, foldAll, unfoldAll
-    case markUpPicture
+    case markUpPicture, attachFile
     case insertTable, tableRowAbove, tableRowBelow, tableColumnLeft, tableColumnRight, tableDeleteRow, tableDeleteColumn
     case tableAlignLeft, tableAlignCenter, tableAlignRight, tableDelete
 
@@ -160,6 +160,7 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .foldAll: return #selector(MarkdownTextView.foldAllSections(_:))
         case .unfoldAll: return #selector(MarkdownTextView.unfoldAllSections(_:))
         case .markUpPicture: return #selector(MarkdownTextView.markUpPicture(_:))
+        case .attachFile: return #selector(MarkdownTextView.attachFile(_:))
         case .insertTable: return #selector(MarkdownTextView.insertTable(_:))
         case .tableRowAbove: return #selector(MarkdownTextView.addTableRowAbove(_:))
         case .tableRowBelow: return #selector(MarkdownTextView.addTableRowBelow(_:))
@@ -201,6 +202,7 @@ public enum EditorCommand: CaseIterable, Sendable {
         case .foldAll: return "Fold All Sections"
         case .unfoldAll: return "Unfold All Sections"
         case .markUpPicture: return "Mark Up Picture"
+        case .attachFile: return "Attach File…"
         case .insertTable: return "Insert Table"
         case .tableRowAbove: return "Add Row Above"
         case .tableRowBelow: return "Add Row Below"
@@ -531,13 +533,31 @@ extension MarkdownEditing {
     }
 
     /// ↓ (or → at the very end) on a closing fence that is the note's last line: there is no
-    /// line to step onto, so one is made. False anywhere else.
+    /// line to step onto, so one is made. On the last line of a block left open at the end of
+    /// the note (no closing fence was ever typed, so the block runs to the end and there was no
+    /// way out of it), the block is closed first: its closing fence goes under the line (or onto
+    /// it, when the line is empty) and the caret onto a new line below. False anywhere else.
     func stepOutBelowLastBlock() -> Bool {
         let caret = markdownSelection
         let length = markdownText.length
-        guard caret.length == 0, let line = styler.blockMap.line(at: caret.location), line.kind == .fenceClose,
+        guard caret.length == 0, let line = styler.blockMap.line(at: caret.location),
               line.range.location + line.range.length == length else { return false }
-        landBelowFence(endingAt: length)
+        if line.kind == .fenceClose {
+            landBelowFence(endingAt: length)
+            return true
+        }
+        let marks: String?
+        if case .fenceOpen = line.kind {
+            marks = fenceMarks(line.text)
+        } else if line.kind == .fenceInside {
+            marks = openingFence(ofBlockAt: line.index)
+        } else {
+            marks = nil
+        }
+        guard let marks else { return false }
+        let close = (line.range.length == 0 && line.kind == .fenceInside ? "" : "\n") + marks + "\n"
+        guard replace(NSRange(location: length, length: 0), with: close) else { return false }
+        markdownSelection = NSRange(location: length + (close as NSString).length, length: 0)
         return true
     }
 

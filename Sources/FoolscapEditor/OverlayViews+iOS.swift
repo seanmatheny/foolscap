@@ -5,7 +5,7 @@ import LinkPresentation
 /// The picture under an image line on the phone, the twin of the Mac's: a tap
 /// selects it (outlined in the accent colour), a long press offers Copy Image, Markup and
 /// Show Markdown. Resizing by drag is the Mac's; the markdown's `|width` is honoured.
-final class ResizableImageView: UIView, UIContextMenuInteractionDelegate, SelectableOverlayView {
+class ResizableImageView: UIView, UIContextMenuInteractionDelegate, SelectableOverlayView {
     let imageView = UIImageView()
     let path: String
     var onResize: ((CGFloat) -> Void)?

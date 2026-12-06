@@ -213,8 +213,10 @@ public final class MarkdownTextView: NSTextView {
         if ready {
             overlays.selectionChanged()
             // In a table the caret is the grid's to draw: the text view's own would be a speck
-            // in the row's hairline.
-            let caret: NSColor = selectionIsInTable ? .clear : palette.ink
+            // in the row's hairline. On a picture, card or attached file it would be a speck on
+            // the block's 1 pt line above its top-left corner (2026-12-06): the block's accent
+            // outline already says where the caret is.
+            let caret: NSColor = selectionIsInTable || blockUnderCaret != nil ? .clear : palette.ink
             if insertionPointColor != caret { insertionPointColor = caret }
             if selectionIsInTable { scheduleTableCaretReveal() }
         }
@@ -666,9 +668,10 @@ public final class MarkdownTextView: NSTextView {
 
     private func pasteImage(from pb: NSPasteboard) -> Bool {
         guard features.contains(.attachments) else { return false }
+        // Files copied in Finder: pictures as pictures, anything else as an attached file.
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty, urls.allSatisfy(AttachmentImporter.isImageFile) {
-            for url in urls { if let md = AttachmentImporter.importFile(url, document: document) { insertMarkdown(md, ownLine: true) } }
+           !urls.isEmpty, urls.contains(where: { AttachmentImporter.isImageFile($0) || AttachmentImporter.isAttachable($0) }) {
+            for md in AttachmentImporter.importFiles(urls, document: document) { insertMarkdown(md, ownLine: true) }
             return true
         }
         // Text wins over images when both are present (e.g. a web selection).
@@ -691,20 +694,20 @@ public final class MarkdownTextView: NSTextView {
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if droppableImageURLs(sender) != nil { return .copy }
+        if droppableFileURLs(sender) != nil { return .copy }
         return super.draggingEntered(sender)
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if droppableImageURLs(sender) != nil { return .copy }
+        if droppableFileURLs(sender) != nil { return .copy }
         return super.draggingUpdated(sender)
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let urls = droppableImageURLs(sender) {
+        if let urls = droppableFileURLs(sender) {
             let point = convert(sender.draggingLocation, from: nil)
             setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
-            for url in urls { if let md = AttachmentImporter.importFile(url, document: document) { insertMarkdown(md, ownLine: true) } }
+            for md in AttachmentImporter.importFiles(urls, document: document) { insertMarkdown(md, ownLine: true) }
             return true
         }
         if features.contains(.attachments), let image = NSImage(pasteboard: sender.draggingPasteboard) {
@@ -714,10 +717,12 @@ public final class MarkdownTextView: NSTextView {
         return super.performDragOperation(sender)
     }
 
-    private func droppableImageURLs(_ sender: NSDraggingInfo) -> [URL]? {
+    /// Files dragged in from Finder or Mail: pictures, and anything else to attach (a plain
+    /// folder is not taken; a drag of folders alone is left to the text view).
+    private func droppableFileURLs(_ sender: NSDraggingInfo) -> [URL]? {
         guard features.contains(.attachments) else { return nil }
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty, urls.allSatisfy(AttachmentImporter.isImageFile) else { return nil }
+              urls.contains(where: { AttachmentImporter.isImageFile($0) || AttachmentImporter.isAttachable($0) }) else { return nil }
         return urls
     }
 
@@ -775,6 +780,26 @@ public final class MarkdownTextView: NSTextView {
     /// rests on; a beep when it rests on none.
     @objc func markUpPicture(_ sender: Any?) {
         if !overlays.markUpSelectedImage() { NSSound.beep() }
+    }
+
+    /// Format ▸ Attach File… (⌥⌘A): files chosen in a panel are copied into the note's
+    /// attachments and each given a line at the caret, a picture as a picture, anything else
+    /// as its first page or icon (`AttachmentImporter.importFiles`).
+    @objc func attachFile(_ sender: Any?) {
+        guard isEditable, features.contains(.attachments), let window else { NSSound.beep(); return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.prompt = "Attach"
+        panel.message = "Choose files to attach to this note. They are copied; the originals stay where they are."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, !panel.urls.isEmpty else { return }
+            window.makeFirstResponder(self)
+            self.stepOffBlock()
+            for md in AttachmentImporter.importFiles(panel.urls, document: self.document) { self.insertMarkdown(md, ownLine: true) }
+        }
     }
 
     // A picture or link card selected, under or over the caret goes whole (`deleteCollapsedNeighbour`);

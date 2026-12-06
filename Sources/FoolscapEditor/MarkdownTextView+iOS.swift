@@ -302,7 +302,10 @@ public final class MarkdownTextView: UITextView {
         accessory.theme = palette.theme
         accessory.onCommand = { [weak self] command in self?.perform(command) }
         accessory.onTableStep = { [weak self] forward in _ = self?.tableTab(forward: forward) }
-        if features.contains(.attachments) { accessory.onPickPhoto = { [weak self] in self?.pickPhoto() } }
+        if features.contains(.attachments) {
+            accessory.onPickPhoto = { [weak self] in self?.pickPhoto() }
+            accessory.onPickFile = { [weak self] in self?.attachFile(nil) }
+        }
         accessory.onFind = { [weak self] in self?.findInteraction?.presentFindNavigator(showingReplace: false) }
         let host = UIHostingController(rootView: EditorAccessoryBar(model: accessory))
         host.view.backgroundColor = .clear
@@ -409,6 +412,19 @@ public final class MarkdownTextView: UITextView {
     /// command: Quick Look's Markup over the picture the caret rests on.
     @objc func markUpPicture(_ sender: Any?) {
         _ = overlays.markUpSelectedImage()
+    }
+
+    /// The Mac's Format ▸ Attach File…, and the bar's paperclip: the Files picker, any kind of
+    /// file, several at once; each is copied into the note's attachments and given a line at
+    /// the caret (a picture as a picture, anything else as its first page or icon).
+    @objc func attachFile(_ sender: Any?) {
+        guard isEditable, features.contains(.attachments) else { return }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        var presenter = window?.rootViewController
+        while let next = presenter?.presentedViewController { presenter = next }
+        presenter?.present(picker, animated: true)
     }
 
     // MARK: Pictures from the photo library
@@ -747,7 +763,13 @@ public final class MarkdownTextView: UITextView {
     /// written on.
     public override func caretRect(for position: UITextPosition) -> CGRect {
         if let bar = overlays.gridCaretRect(for: textOffset(position)) { return bar }
-        return super.caretRect(for: position)
+        let rect = super.caretRect(for: position)
+        // Resting on a picture, card or attached file, the caret would be a speck on the block's
+        // 1 pt line: the block's outline says where it is, so the caret has no size there.
+        if let block = blockUnderCaret, textOffset(position) == block.range.location + block.range.length {
+            return CGRect(origin: rect.origin, size: CGSize(width: 0, height: 0))
+        }
+        return rect
     }
 
     public override func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
@@ -876,6 +898,18 @@ extension MarkdownTextView: PHPickerViewControllerDelegate {
                 self.insertMarkdown(md, ownLine: true)
             }
         }
+    }
+}
+
+extension MarkdownTextView: UIDocumentPickerDelegate {
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        // The picker's copies are the app's own (`asCopy`), in its temporary folder.
+        if blockUnderCaret != nil {
+            let caret = selectedRange
+            replace(caret, with: "\n")
+            markdownSelection = NSRange(location: caret.location + 1, length: 0)
+        }
+        for md in AttachmentImporter.importFiles(urls, document: document) { insertMarkdown(md, ownLine: true) }
     }
 }
 

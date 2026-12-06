@@ -207,7 +207,9 @@
   found by a post-pass: no new `BlockKind`, a table's lines stay `.plain`. The one test for "a
   table line" is `MarkdownStyler.gridTable(atLine:)` (nil inside a fold); such lines are not in
   `hiddenLines` (that set means a fold) and not `isCollapsed` (that means a picture). The styler
-  styles them away: each row's line a 1 pt hairline whose paragraph spacing is that row's height
+  styles them away (a table straight under text, no blank line between, gets a ruled line of room
+  above its grid: the header line is that much taller, `MarkdownStyler.tableGap`/`tableLeadingGap`,
+  0.35.0): each row's line a 1 pt hairline whose paragraph spacing is that row's height
   (`overlayHeights`, as a picture's), the delimiter 0.01 pt, so a row's line sits at its row's
   top and the text after the table keeps to the ruling. `OverlayController.syncTables` lays each
   table out (`TableLayout`: one small TextKit 2 stack per cell over the cell's own characters, one
@@ -767,7 +769,8 @@
   would close the block early and turn the old fence into the opening of a second block
   running to the end of the note. Return anywhere on a closing fence opens the line under it;
   ↓ (or → at the text's end) on a closing fence that is the note's last line makes one
-  (`stepOutBelowLastBlock`); the Format command leaves a line after a block that ends the
+  (`stepOutBelowLastBlock`), and on the last line of a block never closed (it runs to the note's
+  end) writes the closing fence first (0.35.0; found in a cheat sheet where the caret had no way out); the Format command leaves a line after a block that ends the
   note. The backdrop of a block followed only by the note's empty last line stops at the fence
   (`lineBottom`): TextKit keeps that empty line in the block's last layout fragment, so the
   caret, already out, looked to be inside still.
@@ -782,8 +785,12 @@
   rebuilds `main` in a clean worktree under `~/Library/Caches/Foolscap/ios-build` and
   reinstalls over Wi-Fi with `devicectl` once the installed provisioning profile has under 2 days left (its
   expiry is the stamp in Application Support/Foolscap; Xcode reuses a cached profile while it is valid, so
-  the script deletes cached ones with under 6 days and refuses a build whose profile has less: an install
-  on 2026-11-21 died 87 minutes later); it notifies on success and failure and logs to
+  the script sets aside cached ones with under 6 days and refuses a build whose profile has less: an install
+  on 2026-11-21 died 87 minutes later). Set aside, not deleted (2026-12-06): with Xcode signed out of the
+  Apple ID ("No Accounts" in the build) the old deletion left no profile at all, so even `make ios-install`
+  could not sign. The script now stops (exit 3, a notification) when Xcode's account list
+  (`DVTDeveloperAccountManagerAppleIDLists` in its defaults) is empty, and puts profiles set aside back
+  (`ios-parked-profiles` in the cache) when a run fails or was killed, deleting them only after an install; it notifies on success and failure and logs to
   `~/Library/Logs/foolscap-ios-refresh.log`. `make ios` builds signed (team id in the
   gitignored `Mobile/team.xcconfig`, `make ios-team` prints it), `make ios-check` builds
   unsigned (no Apple ID needed), `make ios-install` builds signed and installs on `IOS_UDID` (`make ios-send` sends
@@ -1018,3 +1025,21 @@
   (`NotebookLibrary.importNote`); web addresses, missing files and code blocks are left alone, and the file read is
   never changed. `ReferenceSection.importNote(from:)` takes the file's name as the title, "Recipes 2" on a clash.
   Not done: `.textpack` (a zipped bundle), and the phone (no menu bar; a `fileImporter` would be the way in).
+- Attached files (0.35.0, both apps; Sean's choices of 2026-12-06): any file, not only PDFs. The
+  line is a plain link alone on its line, `[Report.pdf](../Attachments/<day>/Report.pdf)`
+  (`BlockKind.fileLine`, `BlockMap.isFileLink`: no scheme, an extension, not `.md`), so other
+  apps show a working link; `|width` in the text as a picture's caption. The file is copied
+  (never moved) into `Attachments/<day>/` under a sanitised name, the link text keeping its own
+  name (`AttachmentImporter.importAttachment`/`importFiles`, which sends pictures the old way).
+  Ways in: paste or drop from Finder (Mac), Format ▸ Attach File… ⌥⌘A (an open panel), the phone's
+  paperclip in the keyboard bar (Files picker, `asCopy`). The editor shows `FileAttachmentView`, a
+  subclass of the picture view (select, resize, drag to another line, ⌫ beside it, all for free):
+  a PDF's first page laid out at its page size (`FileAttachment.info`, CGPDFDocument), anything else
+  Quick Look's thumbnail (`QLThumbnailGenerator`, A4-sized natural box until it says otherwise) or
+  icon, a "not found" symbol for a missing file, with a strip "name · 8 pages · 51 KB". Shown 320 pt
+  tall until dragged. Double click (Mac) opens it in its own app (`NSWorkspace.open`); a double tap
+  (phone) opens Quick Look (`FilePreview`). Badges: open, copy file, markdown, resize; menu adds Show
+  in Finder. `OverlayController.picture(_:)` keeps files out of the picture decoding paths.
+  `RelativeLinks` re-points file lines when a note moves; HTML export copies them; printing draws a
+  PDF's first page synchronously (`FileAttachment.firstPage`). Not done: Reference import of linked
+  files, Quick Look (Space) on the Mac, search inside the files.

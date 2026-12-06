@@ -31,17 +31,22 @@ public enum RelativeLinks {
         return out.isEmpty ? nil : out.joined(separator: "/")
     }
 
-    /// `text` with every picture line's link rewritten for a note moved from `oldPath` to
+    /// `text` with every picture or attached file line's link rewritten for a note moved from `oldPath` to
     /// `newPath` (both relative to the notebook's root). When a whole folder moved
     /// (`folder`), a picture inside it moved too and is followed to where it now is.
-    /// Only lines that are a picture are touched: never code, never prose.
+    /// Only lines that are a picture or a file are touched: never code, never prose.
     public static func relinked(_ text: String, noteMovedFrom oldPath: String, to newPath: String,
                                 folder: (from: String, to: String)? = nil) -> String {
         guard components(oldPath).dropLast() != components(newPath).dropLast() else { return text }
         var out = text as NSString
         // Last line first, so the ranges of the lines above stay true.
         for line in BlockMap.scan(text).lines.reversed() {
-            guard case .imageLine(_, let link) = line.kind, var target = Self.target(of: link, in: oldPath) else { continue }
+            let link: String
+            switch line.kind {
+            case .imageLine(_, let path), .fileLine(_, let path): link = path
+            default: continue
+            }
+            guard var target = Self.target(of: link, in: oldPath) else { continue }
             if let folder, target.hasPrefix(folder.from + "/") {
                 target = folder.to + target.dropFirst(folder.from.count)
             }

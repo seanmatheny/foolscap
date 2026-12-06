@@ -113,6 +113,7 @@ struct FoolscapApp: App {
                 Button(EditorCommand.codeBlock.title) { EditorCommand.codeBlock.perform() }.keyboardShortcut("c", modifiers: [.command, .option])
                 Button(EditorCommand.horizontalRule.title) { EditorCommand.horizontalRule.perform() }.keyboardShortcut("-", modifiers: [.command, .option])
                 Button(EditorCommand.markUpPicture.title) { EditorCommand.markUpPicture.perform() }.keyboardShortcut("a", modifiers: [.command, .shift])
+                Button(EditorCommand.attachFile.title) { EditorCommand.attachFile.perform() }.keyboardShortcut("a", modifiers: [.command, .option])
                 Menu("Table") {
                     Button(EditorCommand.insertTable.title) { EditorCommand.insertTable.perform() }.keyboardShortcut("t", modifiers: [.command, .control])
                     Divider()
